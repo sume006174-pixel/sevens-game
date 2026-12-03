@@ -1,12 +1,12 @@
-const CACHE_NAME = 'royal-sevens-v5-fit';
+const CACHE_NAME = 'royal-sevens-v6-joker';
 const STATIC_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=5',
-  './audio.js?v=5',
-  './engine.js?v=5',
-  './net.js?v=5',
-  './app.js?v=5',
+  './styles.css?v=6',
+  './audio.js?v=6',
+  './engine.js?v=6',
+  './net.js?v=6',
+  './app.js?v=6',
   './manifest.json'
 ];
 

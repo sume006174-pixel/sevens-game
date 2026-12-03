@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308291d'/%3E%3Crect x='15' y='8' width='34' height='48' rx='5' fill='%23fff' stroke='%23d4af37' stroke-width='2.5'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='24' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='32' y='51' text-anchor='middle' font-size='11' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%2308291d'/%3E%3Crect x='42' y='24' width='96' height='132' rx='14' fill='%23fff' stroke='%23d4af37' stroke-width='6'/%3E%3Ctext x='90' y='104' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='64' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='90' y='140' text-anchor='middle' font-size='28' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E" id="apple-touch-icon-link">
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -160,29 +160,13 @@
 
           <div id="joker-sub-rules" class="sub-rules-box">
             <div class="rule-row">
-              <span class="rule-label">ジョーカー使い方</span>
-              <div class="seg-group" data-rule="jokerMode">
-                <button type="button" data-val="0">単体</button>
-                <button type="button" data-val="1">セット</button>
-                <button type="button" data-val="2">連続可</button>
-              </div>
-            </div>
-
-            <div class="rule-row">
-              <span class="rule-label">ジョーカー受け取り</span>
-              <div class="seg-group" data-rule="jokerRecycle">
-                <button type="button" data-val="1">あり（回収）</button>
-                <button type="button" data-val="0">なし（消滅）</button>
-              </div>
-            </div>
-
-            <div class="rule-row">
               <span class="rule-label">ジョーカーあがり</span>
               <div class="seg-group" data-rule="jokerFinish">
                 <button type="button" data-val="0">禁止</button>
                 <button type="button" data-val="1">許可</button>
               </div>
             </div>
+            <p class="rule-hint">※1つ飛ばし＋強制交換：間のカードを持つ相手の札を場に出し、ジョーカーを相手に渡します（単体出し不可）</p>
           </div>
 
           <!-- 4. Center / Origin -->
@@ -339,13 +323,11 @@
             </ul>
           </section>
           <section class="rule-doc-sec">
-            <h3>🃏 ジョーカー設定</h3>
+            <h3>🃏 ジョーカー（1つ飛ばし強制交換）</h3>
             <ul>
-              <li><strong>単体</strong>：現在出せる空きスロットにジョーカー1枚だけを配置します。</li>
-              <li><strong>セット</strong>：ジョーカー単体では出せず、1つ飛ばした先の手札カードと2枚セットで同時配置します（例：場に7があるとき、8にJK＋9に手札の9）。</li>
-              <li><strong>連続可</strong>：ジョーカー配置後、続けて手札からもう1枚カードを出せます（「ターン終了」ボタンでジョーカーのみで終えることも可能）。</li>
-              <li><strong>受け取り（回収）</strong>：「あり」なら場のジョーカー位置の本来のカードを出した人がジョーカーを手札に回収します。「なし」なら本来のカードに置き換わりジョーカーは消滅します。</li>
-              <li><strong>ジョーカーあがり</strong>：「禁止」のときは手札の最後の1枚をジョーカー単体で出して上がることができません。</li>
+              <li><strong>単体出し不可</strong>：ジョーカー1枚だけでは出せません。場の列の端から「1つ飛ばした先のカード」を自分が持っており、かつ「間のカード」がまだ場になく<strong>他のプレイヤーの手札にあるとき</strong>だけセットで出せます（自分が間のカードを持っているときは不可。AKリンク／トンネル時はA↔K跨ぎも可）。</li>
+              <li><strong>発動時の強制交換</strong>：自分のセットカードと、間のカードを持つ相手の手札が同時に場へ強制オープンされ、<strong>ジョーカーはその相手の手札へ移動</strong>します。</li>
+              <li><strong>手札の最後の1枚・あがり制限</strong>：単体では出せないため、最後の1枚がジョーカーのみになるとパス扱いになり上がれません。「ジョーカーあがり：禁止」のときは、最後の2枚（通常＋ジョーカー）でのセットあがりも禁止されます。</li>
             </ul>
           </section>
           <section class="rule-doc-sec">
@@ -375,9 +357,9 @@
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   </div>
 
-  <script defer src="./audio.js?v=5"></script>
-  <script defer src="./engine.js?v=5"></script>
-  <script defer src="./net.js?v=5"></script>
-  <script defer src="./app.js?v=5"></script>
+  <script defer src="./audio.js?v=6"></script>
+  <script defer src="./engine.js?v=6"></script>
+  <script defer src="./net.js?v=6"></script>
+  <script defer src="./app.js?v=6"></script>
 </body>
 </html>

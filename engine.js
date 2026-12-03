@@ -21,8 +21,6 @@
       strategicPass: 0,    // 0: なし, 1: あり
       akMode: 0,           // 0: なし, 1: AKリンク, 2: トンネル
       jokerCount: 1,       // 0 | 1 | 2
-      jokerMode: 0,        // 0: 単体, 1: セット, 2: 連続可
-      jokerRecycle: 1,     // 1: あり, 0: なし
       jokerFinish: 0,      // 0: 禁止, 1: 許可
       centerMode: 0,       // 0: 7固定, 1: 自由指定, 2: 前回結果連動
       centerSub: 0,        // 0: 前回1位の上がり札, 1: 前回最下位が選択
@@ -368,96 +366,66 @@
       if (isJokerCard(cardId)) continue;
       const p = parseCard(cardId);
       const cell = state.board[p.suit][p.rank];
-      if (cell === 'JK1' || cell === 'JK2') {
-        moves.push({
-          type: 'card',
-          card: cardId,
-          suit: p.suit,
-          rank: p.rank,
-          wrapsDir: 0,
-          reclaimsJoker: true
-        });
-      } else if (cell === '0' && openMap[cardId]) {
+      if (cell === '0' && openMap[cardId]) {
         const op = openMap[cardId];
         moves.push({
           type: 'card',
           card: cardId,
           suit: p.suit,
           rank: p.rank,
-          wrapsDir: op.wrapped ? op.dir : 0,
-          reclaimsJoker: false
+          wrapsDir: op.wrapped ? op.dir : 0
         });
       }
     }
 
-    // 2. Joker plays
+    // 2. Joker Skip-and-Force-Swap plays
+    //    Cannot play Joker alone; must pair with own card 1 step beyond an open slot
+    //    whose intervening card is NOT on board and is held by ANOTHER player.
     const jokers = hand.filter(isJokerCard);
-    if (jokers.length > 0) {
+    const forbidJokerFinish = rules.jokerFinish === 0 && hand.length <= 2;
+    if (jokers.length > 0 && hand.length >= 2 && !forbidJokerFinish) {
       const jkCard = jokers[0];
-      const forbidLoneJokerFinish = rules.jokerFinish === 0 && hand.length === 1;
+      for (const s of SUITS) {
+        const ops = getSuitOpenings(state, s);
+        for (const op of ops) {
+          const skipRank = op.rank;
+          const cardRank = op.nextStepRank;
+          if (!cardRank) continue;
+          if (state.board[s][skipRank] !== '0' || state.board[s][cardRank] !== '0') continue;
 
-      if (rules.jokerMode === 0 && !forbidLoneJokerFinish) {
-        // 単体
-        Object.values(openMap).forEach((op) => {
+          const skipCard = `${s}${skipRank}`;
+          const partnerCard = `${s}${cardRank}`;
+          if (!hand.includes(partnerCard)) continue;
+          if (hand.includes(skipCard)) continue; // Cannot skip over a card we hold ourselves
+
+          const victimExists = state.seats.some(
+            (st, i) => i !== seatIdx && st.status === 0 && (state.hands[i] || []).includes(skipCard)
+          );
+          if (!victimExists) continue;
+
+          const wraps = (op.wrapped || op.nextStepWrapped) ? op.dir : 0;
           moves.push({
-            type: 'joker_single',
+            type: 'joker_skip',
             jokerCard: jkCard,
-            suit: op.suit,
-            rank: op.rank,
-            wrapsDir: op.wrapped ? op.dir : 0
+            card: partnerCard,
+            skipCard,
+            suit: s,
+            skipRank,
+            cardRank,
+            wrapsDir: wraps
           });
-        });
-      } else if (rules.jokerMode === 1 && hand.length >= 2) {
-        // セット: 1つ飛ばした先の手札と2枚同時出し
-        for (const s of SUITS) {
-          const ops = getSuitOpenings(state, s);
-          for (const op of ops) {
-            const r2 = op.nextStepRank;
-            if (!r2) continue;
-            const r2Cell = state.board[s][r2];
-            if (r2Cell !== '0' && r2Cell !== 'JK1' && r2Cell !== 'JK2') continue;
-            const partnerCard = `${s}${r2}`;
-            if (hand.includes(partnerCard)) {
-              const wraps = (op.wrapped || op.nextStepWrapped) ? op.dir : 0;
-              moves.push({
-                type: 'joker_set',
-                jokerCard: jkCard,
-                card: partnerCard,
-                suit: s,
-                jokerRank: op.rank,
-                cardRank: r2,
-                wrapsDir: wraps,
-                reclaimsJoker: r2Cell === 'JK1' || r2Cell === 'JK2'
-              });
-            }
-          }
         }
-      } else if (rules.jokerMode === 2 && !forbidLoneJokerFinish) {
-        // 連続可
-        Object.values(openMap).forEach((op) => {
-          moves.push({
-            type: 'joker_cont',
-            jokerCard: jkCard,
-            suit: op.suit,
-            rank: op.rank,
-            wrapsDir: op.wrapped ? op.dir : 0
-          });
-        });
       }
     }
 
-    // 3. End turn (after continuous joker placement) or Pass
-    if (state.playedJokerInTurn) {
-      moves.push({ type: 'end_turn' });
-    } else {
-      const hasPlayableAction = moves.length > 0;
-      if (!hasPlayableAction || rules.strategicPass === 1) {
-        moves.push({
-          type: 'pass',
-          willBust: seat.passesUsed + 1 > rules.maxPasses,
-          isStrategic: hasPlayableAction
-        });
-      }
+    // 3. Pass
+    const hasPlayableAction = moves.length > 0;
+    if (!hasPlayableAction || rules.strategicPass === 1) {
+      moves.push({
+        type: 'pass',
+        willBust: seat.passesUsed + 1 > rules.maxPasses,
+        isStrategic: hasPlayableAction
+      });
     }
 
     return moves;
@@ -475,7 +443,6 @@
     state.eventToast = '';
 
     if (matched.type === 'card') {
-      const prevCell = state.board[matched.suit][matched.rank];
       hand = hand.filter((c) => c !== matched.card);
       state.board[matched.suit][matched.rank] = '1';
       state.lastPlayedSlots = [matched.card];
@@ -486,73 +453,47 @@
         state.eventToast = `${SUIT_SYMBOLS[matched.suit]} トンネル開通！一方通行ロック`;
       }
 
-      if ((prevCell === 'JK1' || prevCell === 'JK2') && rules.jokerRecycle === 1) {
-        hand.push(prevCell);
-        seat.lastAct = `${formatCardLabel(matched.card)} (JK回収)`;
-        state.eventToast = `${seat.name}が${formatCardLabel(matched.card)}でジョーカー回収！`;
-      } else {
-        seat.lastAct = formatCardLabel(matched.card);
-      }
-
+      seat.lastAct = formatCardLabel(matched.card);
       state.hands[seatIdx] = sortHand(hand);
       state.playedJokerInTurn = false;
       checkSeatFinishAndAdvance(state, seatIdx);
 
-    } else if (matched.type === 'joker_single' || matched.type === 'joker_cont') {
-      hand = hand.filter((c) => c !== matched.jokerCard);
-      state.board[matched.suit][matched.rank] = matched.jokerCard;
-      state.lastPlayedSlots = [`${matched.suit}${matched.rank}`];
-      state.lastPlayedRankBySeat[seatIdx] = matched.rank;
-      seat.lastAct = `🃏→${SUIT_SYMBOLS[matched.suit]}${RANK_LABELS[matched.rank]}`;
+    } else if (matched.type === 'joker_skip') {
+      // Find the player currently holding the intervening card
+      const victimIdx = state.seats.findIndex(
+        (st, i) => i !== seatIdx && st.status === 0 && (state.hands[i] || []).includes(matched.skipCard)
+      );
+      if (victimIdx === -1) return false;
 
-      if (rules.akMode === 2 && matched.wrapsDir !== 0 && state.tunnelDir[matched.suit] === 0) {
-        state.tunnelDir[matched.suit] = matched.wrapsDir;
-        state.eventToast = `${SUIT_SYMBOLS[matched.suit]} トンネル開通！一方通行ロック`;
-      }
-
+      // 1. Remove partner card & Joker from actor's hand
+      hand = hand.filter((c) => c !== matched.jokerCard && c !== matched.card);
       state.hands[seatIdx] = sortHand(hand);
 
-      if (hand.length === 0) {
-        state.playedJokerInTurn = false;
-        checkSeatFinishAndAdvance(state, seatIdx);
-      } else if (matched.type === 'joker_cont') {
-        state.playedJokerInTurn = true;
-        // Stay on same seat for continuous follow-up!
-      } else {
-        state.playedJokerInTurn = false;
-        advanceTurn(state);
-      }
-
-    } else if (matched.type === 'joker_set') {
-      const prevPartnerCell = state.board[matched.suit][matched.cardRank];
-      hand = hand.filter((c) => c !== matched.jokerCard && c !== matched.card);
-      state.board[matched.suit][matched.jokerRank] = matched.jokerCard;
+      // 2. Place actor's partner card on board
       state.board[matched.suit][matched.cardRank] = '1';
-      state.lastPlayedSlots = [
-        `${matched.suit}${matched.jokerRank}`,
-        `${matched.suit}${matched.cardRank}`
-      ];
+
+      // 3. Force-pull intervening card from victim's hand onto board
+      let victimHand = (state.hands[victimIdx] || []).filter((c) => c !== matched.skipCard);
+      // 4. Transfer Joker to victim's hand
+      victimHand.push(matched.jokerCard);
+      state.hands[victimIdx] = sortHand(victimHand);
+      state.board[matched.suit][matched.skipRank] = '1';
+
+      state.lastPlayedSlots = [matched.skipCard, matched.card];
       state.lastPlayedRankBySeat[seatIdx] = matched.cardRank;
 
       if (rules.akMode === 2 && matched.wrapsDir !== 0 && state.tunnelDir[matched.suit] === 0) {
         state.tunnelDir[matched.suit] = matched.wrapsDir;
-        state.eventToast = `${SUIT_SYMBOLS[matched.suit]} トンネル開通！一方通行ロック`;
       }
 
-      if ((prevPartnerCell === 'JK1' || prevPartnerCell === 'JK2') && rules.jokerRecycle === 1) {
-        hand.push(prevPartnerCell);
-        seat.lastAct = `🃏+${formatCardLabel(matched.card)}(回収)`;
-      } else {
-        seat.lastAct = `🃏+${formatCardLabel(matched.card)}`;
-      }
+      const victimName = state.seats[victimIdx].name;
+      const partnerLbl = formatCardLabel(matched.card);
+      const skipLbl = formatCardLabel(matched.skipCard);
+      seat.lastAct = `🃏+${partnerLbl}`;
+      state.eventToast = `🃏 ${seat.name}がジョーカー＋${partnerLbl}を発動！${victimName}の${skipLbl}を強制オープン → ジョーカーが${victimName}へ移動！`;
 
-      state.hands[seatIdx] = sortHand(hand);
       state.playedJokerInTurn = false;
       checkSeatFinishAndAdvance(state, seatIdx);
-
-    } else if (matched.type === 'end_turn') {
-      state.playedJokerInTurn = false;
-      advanceTurn(state);
 
     } else if (matched.type === 'pass') {
       // Record open slots into passMasks for CPU Lv.5 inference
@@ -601,13 +542,10 @@
   function isSameMove(a, b) {
     if (!a || !b || a.type !== b.type) return false;
     if (a.type === 'card') return a.card === b.card;
-    if (a.type === 'joker_single' || a.type === 'joker_cont') {
-      return a.suit === b.suit && a.rank === b.rank;
+    if (a.type === 'joker_skip') {
+      return a.suit === b.suit && a.skipRank === b.skipRank && a.cardRank === b.cardRank;
     }
-    if (a.type === 'joker_set') {
-      return a.suit === b.suit && a.jokerRank === b.jokerRank && a.cardRank === b.cardRank;
-    }
-    return true; // pass, end_turn
+    return true; // pass
   }
 
   function checkSeatFinishAndAdvance(state, seatIdx) {
@@ -741,24 +679,8 @@
     const lv = state.seats[seatIdx].cpuLv || 3;
     const hand = state.hands[seatIdx];
     const rules = state.rules;
-    const nonPassMoves = moves.filter((m) => m.type !== 'pass' && m.type !== 'end_turn');
+    const nonPassMoves = moves.filter((m) => m.type !== 'pass');
     const passMove = moves.find((m) => m.type === 'pass');
-    const endTurnMove = moves.find((m) => m.type === 'end_turn');
-
-    // If in continuous Joker follow-up state:
-    if (state.playedJokerInTurn) {
-      if (nonPassMoves.length === 0) return endTurnMove;
-      // Avoid playing a second joker unnecessarily unless Lv.1
-      const normalFollowUps = nonPassMoves.filter((m) => m.type === 'card');
-      if (lv === 1) {
-        return nonPassMoves[Math.floor(Math.random() * nonPassMoves.length)];
-      }
-      if (normalFollowUps.length === 0) {
-        // Hold remaining joker unless only 2 cards left with jokerFinish forbidden
-        return endTurnMove;
-      }
-      return pickBestScoredMove(state, seatIdx, normalFollowUps, lv).move;
-    }
 
     // Lv.1 (入門): Random among playable card/joker moves
     if (lv === 1) {
@@ -819,25 +741,24 @@
     for (const m of candidates) {
       let score = (Math.random() - 0.5) * 2.5; // subtle tie-breaking
 
-      const isJokerMove = m.type === 'joker_single' || m.type === 'joker_cont' || m.type === 'joker_set';
+      const isJokerMove = m.type === 'joker_skip';
 
       // Immediate winning move gets top priority!
       if (
-        (m.type === 'card' && hand.length === 1 && !(m.reclaimsJoker && rules.jokerRecycle === 1)) ||
-        (m.type === 'joker_set' && hand.length === 2 && !(m.reclaimsJoker && rules.jokerRecycle === 1)) ||
-        ((m.type === 'joker_single' || m.type === 'joker_cont') && hand.length === 1 && rules.jokerFinish === 1)
+        (m.type === 'card' && hand.length === 1) ||
+        (m.type === 'joker_skip' && hand.length === 2 && rules.jokerFinish === 1)
       ) {
         return { move: m, score: 10000 };
       }
 
       // Prevent stranding a Joker when jokerFinish === 0 (forbid)!
-      if (rules.jokerFinish === 0 && jokersInHand > 0) {
+      // Remember: Joker can only be played paired with a normal card, so if we only have 1 normal + 1 Joker,
+      // playing that normal card strands the Joker alone!
+      if (jokersInHand > 0) {
         if (!isJokerMove && normalsInHand <= jokersInHand) {
-          // Playing our last normal card would leave ONLY Joker(s) in hand!
           score -= 500;
         }
-        if (isJokerMove && normalsInHand <= jokersInHand + 1) {
-          // Spending Joker right before running out of normal cards is super smart!
+        if (isJokerMove && normalsInHand <= jokersInHand + 1 && rules.jokerFinish === 1) {
           score += 95;
         }
       }
@@ -846,18 +767,14 @@
       const suit = m.suit;
       score += suitCounts[suit] * 5;
       if (isJokerMove) {
-        score -= lv === 2 ? 28 : 20;
-      }
-      if (m.reclaimsJoker && rules.jokerRecycle === 1) {
-        // Reclaiming a Joker gives powerful flexibility unless jokerFinish === 0 and hand is tiny
-        score += hand.length >= 3 ? 22 : -15;
+        score -= lv === 2 ? 22 : 10;
       }
 
       if (lv >= 3) {
         // Determine direction & outer ranks unlocked by this move
-        const targetRank = m.type === 'joker_set' ? m.cardRank : m.rank;
+        const targetRank = m.type === 'joker_skip' ? m.cardRank : m.rank;
         const ops = getSuitOpenings(state, suit);
-        const matchingOp = ops.find((o) => o.rank === (m.type === 'joker_set' ? m.jokerRank : m.rank));
+        const matchingOp = ops.find((o) => o.rank === (m.type === 'joker_skip' ? m.skipRank : m.rank));
         const dir = matchingOp ? matchingOp.dir : (targetRank < state.centerRank ? -1 : 1);
 
         const lineRanks = getRanksAlongDirection(state, suit, targetRank, dir);
@@ -884,12 +801,15 @@
           score -= oppFurtherCards * (lv >= 4 ? 11 : 6.5);
         }
 
-        // Joker set / continuous combo bonus if it bridges directly to CPU's own cards
-        if (m.type === 'joker_cont' && lineRanks.length > 1 && handSet.has(`${suit}${lineRanks[1]}`)) {
-          score += 28;
-        }
-        if (m.type === 'joker_set' && myFurtherCards >= 1) {
-          score += 24;
+        // Joker skip-and-swap breakthrough bonus: breaks a blocked card and unlocks our further cards!
+        if (m.type === 'joker_skip') {
+          if (myFurtherCards >= 1) {
+            score += 36;
+          }
+          // If only 1 normal card move exists or we're low on passes, breaking through is great
+          if (rules.maxPasses - state.seats[seatIdx].passesUsed === 0) {
+            score += 24;
+          }
         }
 
         // Lv.4+: Strong stopper & Tunnel tactical evaluation
@@ -1017,8 +937,8 @@
         r.strategicPass,
         r.akMode,
         r.jokerCount,
-        r.jokerMode,
-        r.jokerRecycle,
+        0,
+        0,
         r.jokerFinish,
         r.centerMode,
         r.centerSub,
@@ -1064,8 +984,6 @@
       strategicPass: rArr[1] ?? 0,
       akMode: rArr[2] ?? 0,
       jokerCount: rArr[3] ?? 1,
-      jokerMode: rArr[4] ?? 0,
-      jokerRecycle: rArr[5] ?? 1,
       jokerFinish: rArr[6] ?? 0,
       centerMode: rArr[7] ?? 0,
       centerSub: rArr[8] ?? 0,

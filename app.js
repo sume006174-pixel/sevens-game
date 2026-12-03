@@ -160,7 +160,7 @@
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       navigator.serviceWorker
-        .register('./sw.js?v=5')
+        .register('./sw.js?v=6')
         .then((reg) => {
           reg.update().catch(() => {});
         })
@@ -737,20 +737,8 @@
       return;
     }
 
-    // Check if a Joker was placed or recycled
-    if (next.eventToast && next.eventToast.includes('回収')) {
-      Audio.playRecycle();
-      return;
-    }
-    let prevJkOnBoard = 0;
-    let nextJkOnBoard = 0;
-    Engine.SUITS.forEach((suit) => {
-      for (let r = 1; r <= 13; r++) {
-        if (prev.board[suit][r].startsWith('JK')) prevJkOnBoard++;
-        if (next.board[suit][r].startsWith('JK')) nextJkOnBoard++;
-      }
-    });
-    if (nextJkOnBoard > prevJkOnBoard) {
+    // Check if Joker skip-and-swap was triggered
+    if (next.eventToast && next.eventToast.indexOf('🃏') === 0) {
       Audio.playJoker();
       return;
     }
@@ -788,15 +776,9 @@
     if (m) {
       return { text: `${who} は${m[1]}位で終了`, kind: 'win' };
     }
-    if (act.indexOf('🃏→') === 0) {
-      return { text: `${who} がジョーカーを ${act.slice(3)} に配置！`, kind: 'joker' };
-    }
     if (act.indexOf('🃏+') === 0) {
-      const card = act.slice(3).replace('(回収)', '');
-      return { text: `${who} がジョーカー＋${card} をセット配置！`, kind: 'joker' };
-    }
-    if (act.indexOf('JK回収') >= 0) {
-      return { text: `${who} が ${act.split(' ')[0]} を配置、ジョーカー回収！`, kind: 'joker' };
+      const card = act.slice(3);
+      return { text: `${who} がジョーカー＋${card} を発動！（強制交換）`, kind: 'joker' };
     }
     return { text: `${who} が ${act} を配置！`, kind: '' };
   }
@@ -820,6 +802,16 @@
     }
 
     if (!prev || prev.seq === next.seq) return;
+    if (next.eventToast && next.eventToast.indexOf('🃏') === 0) {
+      pushFeed(next.eventToast, 'joker');
+      next.seats.forEach((s, i) => {
+        const before = prev.seats[i] ? prev.seats[i].lastAct : '';
+        if (s.lastAct && s.lastAct !== before) {
+          state.flash[i] = { ts: Date.now(), kind: 'joker' };
+        }
+      });
+      return;
+    }
     next.seats.forEach((s, i) => {
       const before = prev.seats[i] ? prev.seats[i].lastAct : '';
       if (s.lastAct && s.lastAct !== before) {
@@ -1001,7 +993,6 @@
     el.gameRoundChip.textContent = `第${view.roundNum}戦・起点[${Engine.RANK_LABELS[view.centerRank]}]`;
 
     // 1b. Active custom rules badge bar (compact single-row labels)
-    const jkModeShort = rules.jokerMode === 0 ? '単' : rules.jokerMode === 1 ? '組' : '連';
     const chips = [
       { k: '起点', v: Engine.RANK_LABELS[view.centerRank], on: true },
       { k: 'パス', v: String(rules.maxPasses), on: rules.maxPasses > 0 },
@@ -1013,11 +1004,7 @@
       }
     ];
     if (rules.jokerCount > 0) {
-      chips.push({
-        k: 'JK',
-        v: `${rules.jokerCount}(${jkModeShort}${rules.jokerRecycle === 1 ? '回' : '消'})`,
-        on: true
-      });
+      chips.push({ k: 'JK', v: `${rules.jokerCount}枚`, on: true });
       chips.push({ k: 'JK勝', v: rules.jokerFinish === 1 ? '可' : '禁', on: rules.jokerFinish === 1 });
     } else {
       chips.push({ k: 'JK', v: 'なし', on: false });
@@ -1083,17 +1070,15 @@
     }
 
     // 3. Determine Active Joker Target Moves (when player tapped a Joker in hand)
-    const jokerTargetsMap = {};     // 'S8' -> moveObj
-    const jokerPartnerSlots = {};   // 'S9' -> moveObj (in set mode)
-    const setPartnerCardsMap = {};  // 'S9' -> moveObj (for hand highlight in set mode)
+    const jokerTargetsMap = {};     // 'S5' -> moveObj (1-skip destination card slot)
+    const jokerPartnerSlots = {};   // 'S6' -> moveObj (intervening card slot pulled from opponent)
+    const setPartnerCardsMap = {};  // 'S5' -> moveObj (for purple hand highlight)
 
     if (isMyTurn && state.selectedJokerId) {
       view.legalMoves.forEach((m) => {
-        if (m.type === 'joker_single' || m.type === 'joker_cont') {
-          jokerTargetsMap[`${m.suit}${m.rank}`] = m;
-        } else if (m.type === 'joker_set') {
-          jokerTargetsMap[`${m.suit}${m.jokerRank}`] = m;
-          jokerPartnerSlots[`${m.suit}${m.cardRank}`] = m;
+        if (m.type === 'joker_skip') {
+          jokerTargetsMap[`${m.suit}${m.cardRank}`] = m;
+          jokerPartnerSlots[`${m.suit}${m.skipRank}`] = m;
           if (!setPartnerCardsMap[m.card]) {
             setPartnerCardsMap[m.card] = m;
           }
@@ -1136,14 +1121,7 @@
     } else if (isMyTurn) {
       if (state.selectedJokerId) {
         guideCls += ' is-joker-mode';
-        guide = rules.jokerMode === 1
-          ? '🃏 紫に光るマスかカードをタップしてセット配置'
-          : '🃏 紫に光るマスをタップしてジョーカー配置';
-      } else if (view.playedJokerInTurn) {
-        guideCls += ' is-my-turn';
-        guide = playableCount > 0
-          ? '✨ 続けて光るカードを出すか「ターン終了」'
-          : '✨ 出せるカードがないので「ターン終了」を押してください';
+        guide = '🃏 紫に光る手札カードか盤面の紫マスをタップして発動';
       } else if (noPlayable) {
         guideCls += ' is-warn';
         guide = passMove && passMove.willBust
@@ -1293,9 +1271,7 @@
       return;
     }
 
-    const hasAnyJokerLegalMove = isMyTurn && view.legalMoves.some(
-      (m) => m.type === 'joker_single' || m.type === 'joker_cont' || m.type === 'joker_set'
-    );
+    const hasAnyJokerLegalMove = isMyTurn && view.legalMoves.some((m) => m.type === 'joker_skip');
 
     hand.forEach((cardId, idx) => {
       const parsed = Engine.parseCard(cardId);
@@ -1352,10 +1328,10 @@
 
         if (parsed.isJoker) {
           if (!isJokerPlayable) {
-            if (view.rules.jokerFinish === 0 && hand.length === 1) {
-              showToast('最後の1枚をジョーカーで上がることはできません', 'warn');
-            } else if (view.rules.jokerMode === 1) {
-              showToast('セット出しできる1つ先のカードが手札にありません', 'warn');
+            if (view.rules.jokerFinish === 0 && hand.length <= 2) {
+              showToast('ジョーカーあがり禁止のため、この手札では出せません', 'warn');
+            } else {
+              showToast('1つ飛ばし先のカード（間の札が相手の札）が手札にありません', 'warn');
             }
             return;
           }
