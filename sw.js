@@ -1,12 +1,12 @@
-const CACHE_NAME = 'royal-sevens-v3-lounge';
+const CACHE_NAME = 'royal-sevens-v4-arena';
 const STATIC_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3',
-  './audio.js?v=3',
-  './engine.js?v=3',
-  './net.js?v=3',
-  './app.js?v=3',
+  './styles.css?v=4',
+  './audio.js?v=4',
+  './engine.js?v=4',
+  './net.js?v=4',
+  './app.js?v=4',
   './manifest.json'
 ];
 

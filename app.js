@@ -18,7 +18,12 @@
     selectedJokerId: null, // 'JK1' | 'JK2' | null
     cpuFast: localStorage.getItem('sevens_cpu_fast') === '1',
     connInfo: { state: 'connecting', isHost: false, humanCount: 1 },
-    confirmResolver: null
+    confirmResolver: null,
+    feed: [],              // live ticker entries { id, text, kind }
+    feedSeq: 0,
+    tickerShownId: 0,
+    flash: {},             // seatIdx -> { ts, kind } (mini effects on opponent cards)
+    renderedBoard: null    // last rendered board snapshot (for placement animation)
   };
 
   /* ==================== DOM Elements ==================== */
@@ -60,7 +65,9 @@
     mySeatName: document.getElementById('my-seat-name'),
     myPtsBadge: document.getElementById('my-pts-badge'),
     myPassDots: document.getElementById('my-pass-dots'),
-    turnPrompt: document.getElementById('turn-prompt'),
+    turnPrompt: document.getElementById('smart-guide'),
+    tickerNew: document.getElementById('ticker-new'),
+    tickerOld: document.getElementById('ticker-old'),
     btnCancelJoker: document.getElementById('btn-cancel-joker'),
     btnEndTurn: document.getElementById('btn-end-turn'),
     btnPass: document.getElementById('btn-pass'),
@@ -153,7 +160,7 @@
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       navigator.serviceWorker
-        .register('./sw.js?v=3')
+        .register('./sw.js?v=4')
         .then((reg) => {
           reg.update().catch(() => {});
         })
@@ -534,6 +541,9 @@
     state.soloFullState = null;
     state.view = null;
     state.selectedJokerId = null;
+    state.feed = [];
+    state.flash = {};
+    state.renderedBoard = null;
     el.modalResult.classList.add('is-hidden');
     switchScreen('top');
   }
@@ -664,6 +674,9 @@
       triggerTransitionAudio(prevView, view);
     }
 
+    // Live commentary ticker + opponent mini effects
+    updateLiveFeed(prevView, view);
+
     if (view.eventToast && view.seq !== state.lastToastSeq) {
       state.lastToastSeq = view.seq;
       const isWarn = view.eventToast.includes('ドボン') || view.eventToast.includes('途絶');
@@ -741,6 +754,105 @@
     if (next.lastPlayedSlots && next.lastPlayedSlots.length > 0) {
       Audio.playCard();
     }
+  }
+
+  /* ==================== Live Commentary Feed ==================== */
+
+  function pushFeed(text, kind) {
+    state.feed.push({ id: ++state.feedSeq, text, kind: kind || '' });
+    if (state.feed.length > 8) state.feed.shift();
+  }
+
+  function seatLabel(view, idx) {
+    if (!view.isSpectator && idx === view.mySeatIdx) return 'あなた';
+    return view.seats[idx] ? view.seats[idx].name : `席${idx + 1}`;
+  }
+
+  function describeAct(who, act) {
+    let m;
+    if (/^パス/.test(act)) {
+      m = act.match(/残(\d+)/);
+      return { text: `${who} がパス（残り${m ? m[1] : 0}回）`, kind: 'pass' };
+    }
+    if (act.indexOf('ドボン') >= 0) {
+      return { text: `${who} がドボン（脱落）！`, kind: 'bust' };
+    }
+    m = act.match(/(\d)位/);
+    if (m && (act.indexOf('上がり') >= 0 || act.indexOf('勝利') >= 0)) {
+      return { text: `${who} が${m[1]}位で上がり！`, kind: 'win' };
+    }
+    if (m) {
+      return { text: `${who} は${m[1]}位で終了`, kind: 'win' };
+    }
+    if (act.indexOf('🃏→') === 0) {
+      return { text: `${who} がジョーカーを ${act.slice(3)} に配置！`, kind: 'joker' };
+    }
+    if (act.indexOf('🃏+') === 0) {
+      const card = act.slice(3).replace('(回収)', '');
+      return { text: `${who} がジョーカー＋${card} をセット配置！`, kind: 'joker' };
+    }
+    if (act.indexOf('JK回収') >= 0) {
+      return { text: `${who} が ${act.split(' ')[0]} を配置、ジョーカー回収！`, kind: 'joker' };
+    }
+    return { text: `${who} が ${act} を配置！`, kind: '' };
+  }
+
+  function updateLiveFeed(prev, next) {
+    if (next.phase !== 'play' && next.phase !== 'res') {
+      state.feed = [];
+      state.flash = {};
+      state.renderedBoard = null;
+      return;
+    }
+
+    const newRound = next.phase === 'play' &&
+      (!prev || prev.phase !== 'play' || prev.roundNum !== next.roundNum);
+    if (newRound) {
+      state.feed = [];
+      state.flash = {};
+      state.renderedBoard = null;
+      pushFeed(`第${next.roundNum}戦スタート！起点は「${Engine.RANK_LABELS[next.centerRank]}」`, 'sys');
+      return;
+    }
+
+    if (!prev || prev.seq === next.seq) return;
+    next.seats.forEach((s, i) => {
+      const before = prev.seats[i] ? prev.seats[i].lastAct : '';
+      if (s.lastAct && s.lastAct !== before) {
+        const d = describeAct(seatLabel(next, i), s.lastAct);
+        pushFeed(d.text, d.kind);
+        state.flash[i] = { ts: Date.now(), kind: d.kind };
+      }
+    });
+  }
+
+  function renderTicker() {
+    const feed = state.feed;
+    if (feed.length === 0) {
+      el.tickerNew.className = 'ticker-line is-new';
+      el.tickerNew.textContent = '対局進行中...';
+      el.tickerOld.textContent = '';
+      return;
+    }
+    const latest = feed[feed.length - 1];
+    const older = feed.length > 1 ? feed[feed.length - 2] : null;
+    const isNewEntry = latest.id !== state.tickerShownId;
+    state.tickerShownId = latest.id;
+    el.tickerNew.className =
+      'ticker-line is-new' +
+      (latest.kind ? ` kind-${latest.kind}` : '') +
+      (isNewEntry ? ' is-enter' : '');
+    el.tickerNew.textContent = latest.text;
+    el.tickerOld.textContent = older ? older.text : '';
+  }
+
+  function passPipsHtml(remaining, max) {
+    if (max <= 0) return '<span>パス不可</span>';
+    let pips = '';
+    for (let i = 0; i < max; i++) {
+      pips += `<i class="pip${i < remaining ? ' is-on' : ''}"></i>`;
+    }
+    return `<span>パス</span>${pips}`;
   }
 
   /* ==================== Render Lobby Screen ==================== */
@@ -881,26 +993,45 @@
     const rules = view.rules;
     const isMyTurn = !view.isSpectator && view.phase === 'play' && view.currentSeat === view.mySeatIdx;
 
-    // 1. Topbar Chips
+    // 1. Topbar chip
     el.gameRoundChip.textContent = `第${view.roundNum}戦・起点[${Engine.RANK_LABELS[view.centerRank]}]`;
 
-    const tags = [];
-    tags.push(`パス${rules.maxPasses}`);
-    if (rules.strategicPass === 1) tags.push('戦略パス');
-    if (rules.akMode === 1) tags.push('AKリンク');
-    if (rules.akMode === 2) tags.push('トンネル');
+    // 1b. Active custom rules badge bar
+    const jkModeName = rules.jokerMode === 0 ? '単体' : rules.jokerMode === 1 ? 'セット' : '連続可';
+    const chips = [
+      { k: '起点', v: Engine.RANK_LABELS[view.centerRank], on: true },
+      { k: 'パス上限', v: String(rules.maxPasses), on: rules.maxPasses > 0 },
+      { k: '戦略パス', v: rules.strategicPass === 1 ? 'ON' : 'OFF', on: rules.strategicPass === 1 },
+      {
+        k: rules.akMode === 2 ? 'トンネル' : 'AKリンク',
+        v: rules.akMode === 0 ? 'なし' : 'あり',
+        on: rules.akMode !== 0
+      }
+    ];
     if (rules.jokerCount > 0) {
-      const mName = rules.jokerMode === 0 ? '単' : rules.jokerMode === 1 ? '組' : '連';
-      tags.push(`JK×${rules.jokerCount}(${mName})`);
+      chips.push({
+        k: 'JK',
+        v: `${rules.jokerCount}枚(${jkModeName}・${rules.jokerRecycle === 1 ? '回収' : '消滅'})`,
+        on: true
+      });
+      chips.push({ k: 'JKあがり', v: rules.jokerFinish === 1 ? '許可' : '禁止', on: rules.jokerFinish === 1 });
+    } else {
+      chips.push({ k: 'JK', v: 'なし', on: false });
     }
-    el.gameRulePills.innerHTML = tags.map((t) => `<span class="mini-rule-tag">${t}</span>`).join('');
+    el.gameRulePills.innerHTML = chips
+      .map((c) => `<span class="rule-chip${c.on ? ' is-on' : ''}">${c.k}<b>${escapeHtml(c.v)}</b></span>`)
+      .join('');
+
+    // 1c. Live commentary ticker
+    renderTicker();
 
     // 2. Opponents Bar (relative clockwise seats: +1, +2, +3 from mySeatIdx)
     el.opponentsBar.innerHTML = '';
+    const nowTs = Date.now();
     for (let offset = 1; offset <= 3; offset++) {
       const sIdx = (view.mySeatIdx + offset) % 4;
       const seat = view.seats[sIdx];
-      const isTurn = view.phase === 'play' && view.currentSeat === sIdx;
+      const isTurn = view.phase === 'play' && view.currentSeat === sIdx && seat.status === 0;
       const div = document.createElement('div');
       div.className =
         'opp-card' +
@@ -912,10 +1043,29 @@
         ? `<span class="opp-lv-badge">Lv.${seat.cpuLv}</span>`
         : (seat.clientId === view.hostId ? `<span class="opp-lv-badge">👑</span>` : '');
 
-      const actClass = seat.status === 2 ? 'is-bust' : seat.status === 1 ? 'is-win' : '';
       const statusSummary = seat.status === 0
-        ? `<span class="opp-hand-count">🂠 ${seat.handCount}枚</span><span>パス残${seat.passesRemaining}</span>`
+        ? `<span class="opp-hand-count"><i class="mini-back"></i>${seat.handCount}枚</span><span class="opp-pass-pips">${passPipsHtml(seat.passesRemaining, view.rules.maxPasses)}</span>`
         : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
+
+      const flash = state.flash[sIdx];
+      const flashing = !!flash && nowTs - flash.ts < 1100;
+      const lastAct = seat.lastAct || '';
+      let actHtml;
+      if (seat.status === 2) {
+        actHtml = `<div class="opp-last-act is-bust">ドボン…</div>`;
+      } else if (seat.status === 1) {
+        actHtml = `<div class="opp-last-act is-win">${seat.rankOrder}位 上がり！</div>`;
+      } else if (isTurn) {
+        actHtml = `<div class="opp-last-act is-thinking">思考中<span class="thinking-dots"><i></i><i></i><i></i></span></div>`;
+      } else if (flashing && flash.kind === 'pass') {
+        actHtml = `<div class="opp-last-act is-pass-flash">パス！</div>`;
+      } else if (flashing) {
+        actHtml = `<div class="opp-last-act is-flash">${escapeHtml(lastAct)}</div>`;
+      } else if (/^パス/.test(lastAct)) {
+        actHtml = `<div class="opp-last-act is-pass">パス</div>`;
+      } else {
+        actHtml = `<div class="opp-last-act${lastAct ? '' : ' is-idle'}">${escapeHtml(lastAct || '—')}</div>`;
+      }
 
       div.innerHTML = `
         <div class="opp-top-line">
@@ -923,7 +1073,7 @@
           ${badge}
         </div>
         <div class="opp-stats-line">${statusSummary}</div>
-        <div class="opp-last-act ${actClass}">${escapeHtml(seat.lastAct || (isTurn ? '思考中...' : '—'))}</div>
+        ${actHtml}
       `;
       el.opponentsBar.appendChild(div);
     }
@@ -950,48 +1100,70 @@
     // 4. Render 4 Suits x 13 Ranks Board Grid
     renderBoardGrid(view, isMyTurn, jokerTargetsMap, jokerPartnerSlots);
 
-    // 5. Render My Status & Action Controls
+    // 5. My status, smart one-line guide & action buttons
     const me = view.seats[view.mySeatIdx];
     el.mySeatName.textContent = view.isSpectator ? '観戦中' : me.name;
     el.myPtsBadge.textContent = `${me.totalPts}pt`;
-    el.myPassDots.textContent = me.status === 2
-      ? '脱落（ドボン）'
-      : me.status === 1
-      ? `${me.rankOrder}位 上がり！`
-      : `パス残: ${me.passesRemaining}/${rules.maxPasses}`;
-    el.myPassDots.classList.toggle('is-danger', me.status === 0 && me.passesRemaining === 0);
+    if (me.status === 2) {
+      el.myPassDots.textContent = '脱落（ドボン）';
+    } else if (me.status === 1) {
+      el.myPassDots.textContent = `${me.rankOrder}位 上がり！`;
+    } else {
+      el.myPassDots.innerHTML = passPipsHtml(me.passesRemaining, rules.maxPasses);
+    }
+    el.myPassDots.classList.toggle('is-danger', me.status === 0 && rules.maxPasses > 0 && me.passesRemaining === 0);
 
-    // Turn Prompt
-    el.turnPrompt.className = 'turn-prompt';
+    const playableCount = isMyTurn
+      ? view.legalMoves.filter((m) => m.type !== 'pass' && m.type !== 'end_turn').length
+      : 0;
+    const passMove = isMyTurn ? view.legalMoves.find((m) => m.type === 'pass') : null;
+    const noPlayable = isMyTurn && playableCount === 0 && !view.playedJokerInTurn;
+
+    let guide = '';
+    let guideCls = 'smart-guide';
     if (view.phase === 'res') {
-      el.turnPrompt.textContent = '対局終了';
+      guide = '🏁 対局終了';
+    } else if (view.isSpectator) {
+      guide = '👀 観戦中です';
+    } else if (me.status === 2) {
+      guide = '💥 脱落しました。結果を待っています';
+    } else if (me.status === 1) {
+      guide = '🎉 上がり！他の対局者を待っています';
     } else if (isMyTurn) {
       if (state.selectedJokerId) {
-        el.turnPrompt.classList.add('is-joker-mode');
-        el.turnPrompt.textContent = rules.jokerMode === 1
-          ? '🃏 セット出し：紫枠のスロットかカードをタップ'
-          : '🃏 配置する紫枠のスロットをタップ';
+        guideCls += ' is-joker-mode';
+        guide = rules.jokerMode === 1
+          ? '🃏 紫に光るマスかカードをタップしてセット配置'
+          : '🃏 紫に光るマスをタップしてジョーカー配置';
       } else if (view.playedJokerInTurn) {
-        el.turnPrompt.classList.add('is-my-turn');
-        el.turnPrompt.textContent = '✨ 続けて出すか「ターン終了」';
+        guideCls += ' is-my-turn';
+        guide = playableCount > 0
+          ? '✨ 続けて光るカードを出すか「ターン終了」'
+          : '✨ 出せるカードがないので「ターン終了」を押してください';
+      } else if (noPlayable) {
+        guideCls += ' is-warn';
+        guide = passMove && passMove.willBust
+          ? '⚠️ 出せるカードがありません → パスすると脱落（ドボン）'
+          : '⚠️ 出せるカードがありません → パスを押してください';
       } else {
-        el.turnPrompt.classList.add('is-my-turn');
-        el.turnPrompt.textContent = '✨ あなたの番です';
+        guideCls += ' is-my-turn';
+        guide = '✨ 光るカードか盤面の光るマスをタップ';
       }
     } else {
       const curSeat = view.seats[view.currentSeat];
-      el.turnPrompt.textContent = curSeat ? `${curSeat.name} の番` : '進行中...';
+      guide = curSeat ? `⏳ ${curSeat.name} の番です…` : '⏳ 進行中…';
     }
+    el.turnPrompt.className = guideCls;
+    el.turnPrompt.textContent = guide;
 
-    // Buttons: Cancel Joker / End Turn / Pass
     el.btnCancelJoker.classList.toggle('is-hidden', !(isMyTurn && state.selectedJokerId));
     const canEndTurn = isMyTurn && view.legalMoves.some((m) => m.type === 'end_turn');
     el.btnEndTurn.classList.toggle('is-hidden', !canEndTurn);
 
-    const passMove = isMyTurn ? view.legalMoves.find((m) => m.type === 'pass') : null;
     el.btnPass.classList.toggle('is-hidden', canEndTurn);
     el.btnPass.disabled = !passMove;
-    el.btnPass.classList.toggle('is-dobon-warn', !!(passMove && passMove.willBust));
+    el.btnPass.classList.toggle('is-urgent', !!(passMove && noPlayable));
+    el.btnPass.classList.toggle('is-dobon-warn', !!(passMove && passMove.willBust && !noPlayable));
     el.btnPass.textContent = passMove && passMove.willBust ? 'パス(脱落)' : 'パス';
 
     // 6. Render My Overlapping Hand
@@ -1001,6 +1173,16 @@
   function renderBoardGrid(view, isMyTurn, jokerTargetsMap, jokerPartnerSlots) {
     const frag = document.createDocumentFragment();
     const lastSet = new Set(view.lastPlayedSlots || []);
+    const prevBoard = state.renderedBoard;
+    const nextBoardSnapshot = {};
+
+    // Cells the player can fill right now by tapping the board directly (normal card plays / Joker reclaim)
+    const myCardMoves = {};
+    if (isMyTurn && !state.selectedJokerId) {
+      view.legalMoves.forEach((m) => {
+        if (m.type === 'card') myCardMoves[`${m.suit}${m.rank}`] = m;
+      });
+    }
 
     // Row 0: Corner + 13 Rank Column Headers (A..K)
     const corner = document.createElement('div');
@@ -1021,7 +1203,7 @@
       sHead.className = `board-suit-head suit-${suit.toLowerCase()}`;
       const tDir = view.tunnelDir[suit] || 0;
       const lockBadge = view.rules.akMode === 2 && tDir !== 0
-        ? `<span class="suit-tunnel-lock">${tDir === -1 ? '←🔒' : '→🔒'}</span>`
+        ? `<span class="suit-tunnel-lock" title="トンネル通過済み">${tDir === -1 ? '◂' : '▸'}</span>`
         : '';
       sHead.innerHTML = `<span>${Engine.SUIT_SYMBOLS[suit]}</span>${lockBadge}`;
       frag.appendChild(sHead);
@@ -1033,6 +1215,7 @@
         const isOpenSlot = cellVal === '0' && !!view.openSlotsMap[key];
         const jkTargetMove = jokerTargetsMap[key] || null;
         const jkPartnerMove = jokerPartnerSlots[key] || null;
+        const myCardMove = myCardMoves[key] || null;
 
         const slot = document.createElement('div');
         let cls = `board-slot suit-${suit.toLowerCase()}`;
@@ -1043,8 +1226,13 @@
 
         if (jkTargetMove) cls += ' is-joker-target';
         else if (jkPartnerMove) cls += ' is-joker-partner-slot';
+        else if (myCardMove) cls += ' is-my-playable';
 
-        if (lastSet.has(key)) cls += ' is-just-played';
+        // Placement animation only for cells newly filled since the last render
+        const justPlaced = cellVal !== '0' &&
+          (prevBoard ? prevBoard[key] !== cellVal : lastSet.has(key));
+        if (justPlaced) cls += ' is-just-played';
+        nextBoardSnapshot[key] = cellVal;
         slot.className = cls;
 
         if (cellVal === '1') {
@@ -1061,25 +1249,22 @@
           slot.innerHTML = `<span class="slot-ghost">${Engine.RANK_LABELS[r]}</span>`;
         }
 
-        // Tap board slot to place Joker (or play matching normal card directly!)
+        // Tap a glowing board slot directly: place the Joker (purple) or play the matching card (gold)
         if (isMyTurn && (jkTargetMove || jkPartnerMove)) {
           slot.addEventListener('click', () => {
             dispatchMove(jkTargetMove || jkPartnerMove);
           });
-        } else if (isMyTurn && !state.selectedJokerId) {
-          const directCardMove = view.legalMoves.find((m) => m.type === 'card' && m.suit === suit && m.rank === r);
-          if (directCardMove) {
-            slot.style.cursor = 'pointer';
-            slot.addEventListener('click', () => {
-              dispatchMove(directCardMove);
-            });
-          }
+        } else if (isMyTurn && myCardMove) {
+          slot.addEventListener('click', () => {
+            dispatchMove(myCardMove);
+          });
         }
 
         frag.appendChild(slot);
       }
     });
 
+    state.renderedBoard = nextBoardSnapshot;
     el.boardGrid.innerHTML = '';
     el.boardGrid.appendChild(frag);
   }
