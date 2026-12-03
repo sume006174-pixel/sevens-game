@@ -160,7 +160,7 @@
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       navigator.serviceWorker
-        .register('./sw.js?v=7')
+        .register('./sw.js?v=8')
         .then((reg) => {
           reg.update().catch(() => {});
         })
@@ -683,8 +683,8 @@
 
     if (view.eventToast && view.seq !== state.lastToastSeq) {
       state.lastToastSeq = view.seq;
-      const isWarn = view.eventToast.includes('ドボン') || view.eventToast.includes('途絶');
-      const isJk = view.eventToast.includes('ジョーカー');
+      const isWarn = view.eventToast.includes('ドボン') || view.eventToast.includes('途絶') || view.eventToast.includes('反則') || view.eventToast.indexOf('🚫') === 0;
+      const isJk = !isWarn && view.eventToast.includes('ジョーカー');
       showToast(view.eventToast, isWarn ? 'warn' : isJk ? 'joker' : 'info');
     }
 
@@ -716,9 +716,9 @@
     }
     if (next.phase !== 'play') return;
 
-    // Check if anyone busted or fell via Joker on this step
+    // Check if anyone busted, fell via Joker, or committed a foul on this step
     const newlyBusted = next.seats.some(
-      (s, i) => (s.status === 2 || s.status === 3) && prev.seats[i].status === 0
+      (s, i) => (s.status === 2 || s.status === 3 || s.status === 4) && prev.seats[i].status === 0
     );
     if (newlyBusted) {
       Audio.playDobon();
@@ -804,12 +804,13 @@
     }
 
     if (!prev || prev.seq === next.seq) return;
-    if (next.eventToast && next.eventToast.indexOf('🃏') === 0) {
-      pushFeed(next.eventToast, 'joker');
+    if (next.eventToast && (next.eventToast.indexOf('🃏') === 0 || next.eventToast.indexOf('🚫') === 0)) {
+      const kind = next.eventToast.indexOf('🚫') === 0 ? 'bust' : 'joker';
+      pushFeed(next.eventToast, kind);
       next.seats.forEach((s, i) => {
         const before = prev.seats[i] ? prev.seats[i].lastAct : '';
         if (s.lastAct && s.lastAct !== before) {
-          state.flash[i] = { ts: Date.now(), kind: 'joker' };
+          state.flash[i] = { ts: Date.now(), kind };
         }
       });
       return;
@@ -1038,13 +1039,15 @@
 
       const statusSummary = seat.status === 0
         ? `<span class="opp-hand-count"><i class="mini-back"></i>${seat.handCount}枚</span><span class="opp-pass-pips">${passPipsHtml(seat.passesRemaining, view.rules.maxPasses)}</span>`
-        : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : seat.status === 3 ? `🃏 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
+        : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : seat.status === 4 ? `🚫 ${seat.rankOrder}位` : seat.status === 3 ? `🃏 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
 
       const flash = state.flash[sIdx];
       const flashing = !!flash && nowTs - flash.ts < 1100;
       const lastAct = seat.lastAct || '';
       let actHtml;
-      if (seat.status === 3) {
+      if (seat.status === 4) {
+        actHtml = `<div class="opp-last-act is-bust">🚫反則転落</div>`;
+      } else if (seat.status === 3) {
         actHtml = `<div class="opp-last-act is-bust">🃏JK転落</div>`;
       } else if (seat.status === 2) {
         actHtml = `<div class="opp-last-act is-bust">ドボン…</div>`;
@@ -1097,7 +1100,9 @@
     const me = view.seats[view.mySeatIdx];
     el.mySeatName.textContent = view.isSpectator ? '観戦中' : me.name;
     el.myPtsBadge.textContent = `${me.totalPts}pt`;
-    if (me.status === 3) {
+    if (me.status === 4) {
+      el.myPassDots.textContent = '🚫 ジョーカー反則（最下位）';
+    } else if (me.status === 3) {
       el.myPassDots.textContent = '🃏 ジョーカー最下位転落';
     } else if (me.status === 2) {
       el.myPassDots.textContent = '脱落（ドボン）';
@@ -1334,11 +1339,7 @@
 
         if (parsed.isJoker) {
           if (!isJokerPlayable) {
-            if (view.rules.jokerFinish === 0 && hand.length <= 2) {
-              showToast('ジョーカーあがり禁止のため、この手札では出せません', 'warn');
-            } else {
-              showToast('1つ飛ばし先のカード（間の札が相手の札）が手札にありません', 'warn');
-            }
+            showToast('1つ飛ばし先のカード（間の札が相手の札）が手札にありません', 'warn');
             return;
           }
           Audio.playTap();
@@ -1431,7 +1432,9 @@
       .map((s) => {
         const isMe = !view.isSpectator && s.seatIdx === view.mySeatIdx;
         const ptsSign = s.roundPts >= 0 ? `+${s.roundPts}` : `${s.roundPts}`;
-        const stateBadge = s.status === 3
+        const stateBadge = s.status === 4
+          ? `<span class="result-state-tag is-bust">🚫 ジョーカー反則（最下位）</span>`
+          : s.status === 3
           ? `<span class="result-state-tag is-joker-fall">🃏 ジョーカー最下位転落</span>`
           : s.status === 2
           ? `<span class="result-state-tag is-bust">ドボン</span>`

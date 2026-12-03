@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308291d'/%3E%3Crect x='15' y='8' width='34' height='48' rx='5' fill='%23fff' stroke='%23d4af37' stroke-width='2.5'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='24' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='32' y='51' text-anchor='middle' font-size='11' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%2308291d'/%3E%3Crect x='42' y='24' width='96' height='132' rx='14' fill='%23fff' stroke='%23d4af37' stroke-width='6'/%3E%3Ctext x='90' y='104' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='64' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='90' y='140' text-anchor='middle' font-size='28' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E" id="apple-touch-icon-link">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -327,7 +327,8 @@
               <li><strong>枚数（0枚または1枚）</strong>：ジョーカーは「なし（0枚）」または「1枚」から選べます。</li>
               <li><strong>単体出し不可</strong>：ジョーカー1枚だけでは出せません。場の列の端から「1つ飛ばした先のカード」を自分が持っており、かつ「間のカード」が場になく<strong>他のプレイヤーの手札にあるとき</strong>だけセットで出せます（自分が間のカードを持っているときは不可。AKリンク／トンネル時はA↔K跨ぎも可）。</li>
               <li><strong>発動時の強制交換</strong>：自分のセットカードと、間のカードを持つ相手の手札が同時に場へ強制オープンされ、<strong>ジョーカーはその相手の手札へ移動</strong>します。</li>
-              <li><strong>ジョーカー所持で最下位に転落</strong>：試合終了時にジョーカーを持ったまま敗北・脱落した場合、<strong>すでにパス超過で脱落していた他プレイヤーよりも下位の最下位（4位）に強制転落</strong>します（「ジョーカーあがり：禁止」時は最後の2枚でのセットあがりも不可）。</li>
+              <li><strong>ジョーカー所持で最下位に転落</strong>：試合終了時にジョーカーを持ったまま敗北・脱落した場合、<strong>すでにパス超過で脱落していた他プレイヤーよりも下位の最下位（4位）に強制転落</strong>します。</li>
+              <li><strong>ジョーカーあがり禁止（反則）</strong>：「ジョーカーあがり：禁止」のとき、セット出しで手札を0枚にすること自体は可能ですが、実行すると<strong>反則で即座に最下位（4位）に転落</strong>します（「許可」時はそのまま通常の上がりになります）。</li>
             </ul>
           </section>
           <section class="rule-doc-sec">
@@ -357,9 +358,9 @@
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   </div>
 
-  <script defer src="./audio.js?v=7"></script>
-  <script defer src="./engine.js?v=7"></script>
-  <script defer src="./net.js?v=7"></script>
-  <script defer src="./app.js?v=7"></script>
+  <script defer src="./audio.js?v=8"></script>
+  <script defer src="./engine.js?v=8"></script>
+  <script defer src="./net.js?v=8"></script>
+  <script defer src="./app.js?v=8"></script>
 </body>
 </html>

@@ -18,7 +18,7 @@
   function defaultRules() {
     return {
       maxPasses: 3,        // 0 | 1 | 2 | 3
-      strategicPass: 0,    // 0: なし, 1: あり
+      strategicPass: 1,    // 0: なし, 1: あり (デフォルトON)
       akMode: 0,           // 0: なし, 1: AKリンク, 2: トンネル
       jokerCount: 1,       // 0 | 1 | 2
       jokerFinish: 0,      // 0: 禁止, 1: 許可
@@ -380,10 +380,11 @@
     // 2. Joker Skip-and-Force-Swap plays
     //    Cannot play Joker alone; must pair with own card 1 step beyond an open slot
     //    whose intervening card is NOT on board and is held by ANOTHER player.
+    //    (Even if jokerFinish === 0 and hand.length === 2, the move is allowed and triggers a foul loss!)
     const jokers = hand.filter(isJokerCard);
-    const forbidJokerFinish = rules.jokerFinish === 0 && hand.length <= 2;
-    if (jokers.length > 0 && hand.length >= 2 && !forbidJokerFinish) {
+    if (jokers.length > 0 && hand.length >= 2) {
       const jkCard = jokers[0];
+      const isFoulFinish = rules.jokerFinish === 0 && hand.length === 2;
       for (const s of SUITS) {
         const ops = getSuitOpenings(state, s);
         for (const op of ops) {
@@ -411,7 +412,8 @@
             suit: s,
             skipRank,
             cardRank,
-            wrapsDir: wraps
+            wrapsDir: wraps,
+            isFoulFinish
           });
         }
       }
@@ -488,11 +490,23 @@
       const victimName = state.seats[victimIdx].name;
       const partnerLbl = formatCardLabel(matched.card);
       const skipLbl = formatCardLabel(matched.skipCard);
-      seat.lastAct = `🃏+${partnerLbl}`;
-      state.eventToast = `🃏 ${seat.name}がジョーカー＋${partnerLbl}を発動！${victimName}の${skipLbl}を強制オープン → ジョーカーが${victimName}へ移動！`;
-
       state.playedJokerInTurn = false;
-      checkSeatFinishAndAdvance(state, seatIdx);
+
+      if (hand.length === 0 && rules.jokerFinish === 0) {
+        // Foul finish (ジョーカーあがり反則) -> immediate forced last-place fall!
+        seat.status = 4;
+        state.bustCounter++;
+        seat.rankOrder = 10 + state.bustCounter; // Later fall ranks lower than earlier falls
+        seat.lastAct = '🚫反則転落';
+        state.eventToast = `🚫 ${seat.name}が禁じ手のジョーカーあがり！反則で最下位に転落！`;
+        if (!checkRoundCompletion(state)) {
+          advanceTurn(state);
+        }
+      } else {
+        seat.lastAct = `🃏+${partnerLbl}`;
+        state.eventToast = `🃏 ${seat.name}がジョーカー＋${partnerLbl}を発動！${victimName}の${skipLbl}を強制オープン → ジョーカーが${victimName}へ移動！`;
+        checkSeatFinishAndAdvance(state, seatIdx);
+      }
 
     } else if (matched.type === 'pass') {
       // Record open slots into passMasks for CPU Lv.5 inference
@@ -508,12 +522,12 @@
         // Elimination (ドボン): place all remaining normal cards onto board
         const hadJoker = hand.some(isJokerCard);
         seat.status = hadJoker ? 3 : 2; // 3 = Joker-hold automatic last-place fall!
+        state.bustCounter++;
         if (!hadJoker) {
-          state.bustCounter++;
           seat.rankOrder = 5 - state.bustCounter; // 1st bust -> lower, later bust -> higher
           seat.lastAct = 'ドボン💥';
         } else {
-          seat.rankOrder = 4;
+          seat.rankOrder = 10 + state.bustCounter; // Later fall ranks lower than earlier falls
           seat.lastAct = '🃏JK転落';
         }
 
@@ -599,7 +613,8 @@
       if (hasJokerLeft) {
         // Holding Joker at the end -> immediate Joker last-place fall!
         state.seats[lastIdx].status = 3;
-        state.seats[lastIdx].rankOrder = 4;
+        state.bustCounter++;
+        state.seats[lastIdx].rankOrder = 10 + state.bustCounter;
         state.seats[lastIdx].lastAct = '🃏JK転落';
         state.eventToast = `🃏 ${state.seats[lastIdx].name}がジョーカー所持で最下位に転落！`;
       } else {
@@ -625,7 +640,8 @@
     // Recompute final rankings:
     //   1) Finished (status === 1), ordered by finish order
     //   2) Normal Dobon (status === 2), later bust ranks higher than earlier bust
-    //   3) Joker last-place fall (status === 3), unconditionally pushed to 4th (last)
+    //   3) Joker falls (status === 3: hold fall, status === 4: foul finish),
+    //      ordered so the later fall becomes the very last (4th) place without duplicates
     const order = [0, 1, 2, 3].sort((aIdx, bIdx) => {
       const a = state.seats[aIdx];
       const b = state.seats[bIdx];
@@ -646,16 +662,18 @@
     state.seats.forEach((seat, idx) => {
       const r = seat.rankOrder || 4;
       let pts = PTS_BY_RANK[r] !== undefined ? PTS_BY_RANK[r] : 0;
-      if (seat.status === 2 || seat.status === 3) pts -= 5; // Dobon / Joker-fall penalty
+      if (seat.status === 2 || seat.status === 3 || seat.status === 4) pts -= 5; // Bust / Joker-fall / Foul penalty
       seat.roundPts = pts;
       seat.totalPts = (seat.totalPts || 0) + pts;
       if (r === 1) winnerIdx = idx;
       if (r === 4) loserIdx = idx;
     });
 
-    const jkFallSeat = state.seats.find((s) => s.status === 3);
-    if (jkFallSeat) {
-      state.eventToast = `🃏 ${jkFallSeat.name}がジョーカー所持で最下位に転落！`;
+    const bottomSeat = state.seats[loserIdx];
+    if (bottomSeat && bottomSeat.status === 4) {
+      state.eventToast = `🚫 ${bottomSeat.name}が禁じ手のジョーカーあがり！反則で最下位に転落！`;
+    } else if (bottomSeat && bottomSeat.status === 3) {
+      state.eventToast = `🃏 ${bottomSeat.name}がジョーカー所持で最下位に転落！`;
     }
 
     state.lastWinnerRank = clampRank(state.lastPlayedRankBySeat[winnerIdx] || state.centerRank);
@@ -736,6 +754,11 @@
 
     const best = pickBestScoredMove(state, seatIdx, nonPassMoves, lv);
 
+    // Lv.2+: Avoid foul Joker finish if a safe pass exists
+    if (best.score <= -5000 && passMove && !passMove.willBust) {
+      return passMove;
+    }
+
     // Lv.4 & Lv.5 Strategic Pass check (when strategicPass === 1)
     if (lv >= 4 && rules.strategicPass === 1 && passMove && !passMove.willBust) {
       const remPasses = rules.maxPasses - state.seats[seatIdx].passesUsed;
@@ -782,6 +805,15 @@
       let score = (Math.random() - 0.5) * 2.5; // subtle tie-breaking
 
       const isJokerMove = m.type === 'joker_skip';
+
+      // Foul Joker finish when jokerFinish === 0 -> strongly avoid!
+      if (m.isFoulFinish) {
+        if (-9000 > bestScore) {
+          bestScore = -9000;
+          bestMove = m;
+        }
+        continue;
+      }
 
       // Immediate winning move gets top priority!
       if (
@@ -1021,7 +1053,7 @@
     const rArr = pkt.r || [];
     const rules = {
       maxPasses: rArr[0] ?? 3,
-      strategicPass: rArr[1] ?? 0,
+      strategicPass: rArr[1] ?? 1,
       akMode: rArr[2] ?? 0,
       jokerCount: (rArr[3] ?? 1) >= 1 ? 1 : 0,
       jokerFinish: rArr[6] ?? 0,
