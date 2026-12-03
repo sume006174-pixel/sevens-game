@@ -80,7 +80,7 @@
     return b;
   }
 
-  function createInitialTableState(hostId, hostName) {
+  function createInitialTableState(hostId, hostName, hostCreatedAt) {
     const rules = defaultRules();
     const seats = [
       {
@@ -104,6 +104,7 @@
       gameId: 'g' + Math.random().toString(36).slice(2, 9),
       seq: 1,
       hostId,
+      hostCreatedAt: hostCreatedAt || Date.now(),
       phase: 'lobby', // 'lobby' | 'play' | 'res'
       roundNum: 0,
       rules,
@@ -1003,11 +1004,12 @@
     });
 
     return {
-      v: 1,
+      v: 2,
       t: 'st',
       g: state.gameId,
       q: state.seq,
       h: state.hostId,
+      hc: state.hostCreatedAt || 0,
       ph: state.phase,
       rn: state.roundNum,
       r: [
@@ -1111,6 +1113,7 @@
       gameId: pkt.g,
       seq: pkt.q || 1,
       hostId: pkt.h,
+      hostCreatedAt: pkt.hc || 0,
       phase: pkt.ph || 'lobby',
       roundNum: pkt.rn || 0,
       rules,

@@ -1,12 +1,12 @@
-const CACHE_NAME = 'royal-sevens-v1';
+const CACHE_NAME = 'royal-sevens-v3-lounge';
 const STATIC_ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './audio.js',
-  './engine.js',
-  './net.js',
-  './app.js',
+  './styles.css?v=3',
+  './audio.js?v=3',
+  './engine.js?v=3',
+  './net.js?v=3',
+  './app.js?v=3',
   './manifest.json'
 ];
 
@@ -26,14 +26,23 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache ntfy.sh polling or POST requests
-  if (url.hostname.includes('ntfy.sh') || event.request.method !== 'GET') {
+  const accept = event.request.headers.get('accept') || '';
+
+  // Never intercept ntfy.sh SSE streams, POST requests, or cross-origin requests
+  if (
+    url.hostname.includes('ntfy.sh') ||
+    accept.includes('text/event-stream') ||
+    event.request.method !== 'GET' ||
+    url.origin !== self.location.origin
+  ) {
     return;
   }
+
+  // Network-first with cache: 'no-cache' so GitHub Pages updates reflect immediately on iPhone
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
-        if (res && res.status === 200 && url.origin === self.location.origin) {
+        if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }

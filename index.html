@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308291d'/%3E%3Crect x='15' y='8' width='34' height='48' rx='5' fill='%23fff' stroke='%23d4af37' stroke-width='2.5'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='24' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='32' y='51' text-anchor='middle' font-size='11' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%2308291d'/%3E%3Crect x='42' y='24' width='96' height='132' rx='14' fill='%23fff' stroke='%23d4af37' stroke-width='6'/%3E%3Ctext x='90' y='104' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='64' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='90' y='140' text-anchor='middle' font-size='28' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E" id="apple-touch-icon-link">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,10 +24,11 @@
         <div class="brand-chip">4P CARD LOUNGE</div>
         <div class="utility-actions">
           <button type="button" class="icon-pill js-btn-mute" aria-label="効果音切替">
-            <span class="js-mute-label">🔊 ON</span>
+            <span class="js-mute-icon sound-svg-wrap" aria-hidden="true"></span>
+            <span class="js-mute-label">ON</span>
           </button>
           <button type="button" class="icon-pill js-btn-rules" aria-label="ルール確認">
-            📖 ルール
+            ルール
           </button>
         </div>
       </header>
@@ -78,29 +79,28 @@
     <section id="screen-lobby" class="screen" aria-label="テーブル待機・ルール設定">
       <header class="top-utility-bar">
         <button type="button" id="btn-lobby-leave" class="icon-pill">← 退出</button>
-        <div class="lobby-mode-indicator">
-          <span id="lobby-conn-dot" class="conn-dot"></span>
-          <span id="lobby-mode-text">オンライン待機室</span>
+        <div id="lobby-conn-pill" class="conn-status-pill">
+          <span id="lobby-mode-text">🟢 接続中（ホスト） · 1人</span>
         </div>
         <div class="utility-actions">
           <button type="button" class="icon-pill js-btn-mute" aria-label="効果音切替">
-            <span class="js-mute-label">🔊</span>
+            <span class="js-mute-icon sound-svg-wrap" aria-hidden="true"></span>
           </button>
-          <button type="button" class="icon-pill js-btn-rules">📖 ルール</button>
+          <button type="button" class="icon-pill js-btn-rules">ルール</button>
         </div>
       </header>
 
       <div class="lobby-scroll-area">
-        <!-- Seats Panel -->
+        <!-- Seats & Individual CPU Strength Panel -->
         <div class="glass-card lobby-section">
           <div class="section-head">
-            <h2 class="section-title">テーブル着席状況</h2>
-            <span id="lobby-host-note" class="section-badge">空き席はCPUが自動参戦</span>
+            <h2 class="section-title">着席メンバー・CPU個別レベル設定</h2>
+            <span id="lobby-host-note" class="section-badge is-gold">1人ずつ強さ変更可</span>
           </div>
-          <div id="lobby-seats-grid" class="lobby-seats-grid"></div>
+          <div id="lobby-seats-grid" class="lobby-seats-list"></div>
 
           <div class="bulk-cpu-row">
-            <span class="rule-label">CPU強さ一括</span>
+            <span class="rule-label">CPU全員一括変更</span>
             <div id="bulk-cpu-buttons" class="seg-group seg-compact">
               <button type="button" data-lv="1">Lv.1</button>
               <button type="button" data-lv="2">Lv.2</button>
@@ -229,21 +229,25 @@
           <button type="button" id="btn-game-leave" class="icon-pill is-compact">退出</button>
           <span id="game-round-chip" class="round-chip">第1戦・起点[7]</span>
         </div>
-        <div id="game-rule-pills" class="game-rule-pills"></div>
         <div class="topbar-right">
-          <button type="button" id="btn-cpu-speed" class="icon-pill is-compact" title="CPU速度切替">⚡普通</button>
+          <button type="button" id="btn-cpu-speed" class="icon-pill is-compact" title="CPU速度切替">速度:普通</button>
           <button type="button" class="icon-pill is-compact js-btn-mute" aria-label="効果音切替">
-            <span class="js-mute-label">🔊</span>
+            <span class="js-mute-icon sound-svg-wrap" aria-hidden="true"></span>
           </button>
           <button type="button" class="icon-pill is-compact js-btn-rules" aria-label="ルール">?</button>
         </div>
       </header>
+      <div class="game-substatus-bar">
+        <span id="game-conn-pill" class="conn-status-pill is-mini">🟢 接続中（ホスト） · 1人</span>
+        <div id="game-rule-pills" class="game-rule-pills"></div>
+      </div>
 
       <!-- 3 Opponents Row -->
       <div id="opponents-bar" class="opponents-bar" aria-label="対戦相手情報"></div>
 
       <!-- 4 Suits x 13 Ranks Felt Board -->
       <div class="board-stage">
+        <div class="felt-watermark" aria-hidden="true">ROYAL SEVENS LOUNGE</div>
         <div id="board-grid" class="board-grid" role="grid" aria-label="盤面 4スート13列"></div>
       </div>
 
@@ -362,9 +366,9 @@
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   </div>
 
-  <script defer src="./audio.js"></script>
-  <script defer src="./engine.js"></script>
-  <script defer src="./net.js"></script>
-  <script defer src="./app.js"></script>
+  <script defer src="./audio.js?v=3"></script>
+  <script defer src="./engine.js?v=3"></script>
+  <script defer src="./net.js?v=3"></script>
+  <script defer src="./app.js?v=3"></script>
 </body>
 </html>

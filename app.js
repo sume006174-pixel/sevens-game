@@ -17,6 +17,7 @@
     lastToastSeq: -1,
     selectedJokerId: null, // 'JK1' | 'JK2' | null
     cpuFast: localStorage.getItem('sevens_cpu_fast') === '1',
+    connInfo: { state: 'connecting', isHost: false, humanCount: 1 },
     confirmResolver: null
   };
 
@@ -33,7 +34,7 @@
 
     // Lobby
     btnLobbyLeave: document.getElementById('btn-lobby-leave'),
-    lobbyConnDot: document.getElementById('lobby-conn-dot'),
+    lobbyConnPill: document.getElementById('lobby-conn-pill'),
     lobbyModeText: document.getElementById('lobby-mode-text'),
     lobbySeatsGrid: document.getElementById('lobby-seats-grid'),
     bulkCpuButtons: document.getElementById('bulk-cpu-buttons'),
@@ -51,6 +52,7 @@
     // Game
     btnGameLeave: document.getElementById('btn-game-leave'),
     gameRoundChip: document.getElementById('game-round-chip'),
+    gameConnPill: document.getElementById('game-conn-pill'),
     gameRulePills: document.getElementById('game-rule-pills'),
     btnCpuSpeed: document.getElementById('btn-cpu-speed'),
     opponentsBar: document.getElementById('opponents-bar'),
@@ -150,7 +152,12 @@
 
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker
+        .register('./sw.js?v=3')
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch(() => {});
     }
   }
 
@@ -255,32 +262,71 @@
     }
   }
 
+  const SVG_SOUND_ON =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>';
+  const SVG_SOUND_OFF =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="22" y1="9" x2="16" y2="15"></line><line x1="16" y1="9" x2="22" y2="15"></line></svg>';
+
   function syncAudioLabels() {
     const muted = Audio.muted;
+    document.querySelectorAll('.js-btn-mute').forEach((btn) => {
+      btn.classList.toggle('is-muted', muted);
+    });
+    document.querySelectorAll('.js-mute-icon').forEach((node) => {
+      node.innerHTML = muted ? SVG_SOUND_OFF : SVG_SOUND_ON;
+    });
     document.querySelectorAll('.js-mute-label').forEach((node) => {
-      const inTop = node.closest('#screen-top') !== null;
-      node.textContent = muted ? (inTop ? '🔇 OFF' : '🔇') : (inTop ? '🔊 ON' : '🔊');
+      node.textContent = muted ? 'OFF' : 'ON';
     });
   }
 
   function syncCpuSpeedLabel() {
-    el.btnCpuSpeed.textContent = state.cpuFast ? '⚡高速' : '⚡普通';
+    el.btnCpuSpeed.textContent = state.cpuFast ? '速度:高速' : '速度:普通';
   }
 
-  function updateConnectionBadge(status) {
+  function updateConnectionBadge(connArg) {
+    if (connArg && typeof connArg === 'object') {
+      state.connInfo = { ...state.connInfo, ...connArg };
+    }
+
     if (state.mode === 'solo') {
-      el.lobbyConnDot.className = 'conn-dot is-solo';
-      el.lobbyModeText.textContent = '1人練習モード（vs CPU）';
+      if (el.lobbyConnPill) el.lobbyConnPill.className = 'conn-status-pill is-solo';
+      el.lobbyModeText.textContent = '⚪ 1人練習（vs CPU）';
+      if (el.gameConnPill) {
+        el.gameConnPill.className = 'conn-status-pill is-mini is-solo';
+        el.gameConnPill.textContent = '⚪ 1人練習（vs CPU）';
+      }
       return;
     }
-    if (status === 'syncing') {
-      el.lobbyConnDot.className = 'conn-dot is-syncing';
-      el.lobbyModeText.textContent = '同期中...';
+
+    const humanCount = state.view
+      ? state.view.seats.filter((s) => !s.isCpu).length
+      : (state.connInfo.humanCount || 1);
+    const isHost = state.view ? state.view.isHost : !!state.connInfo.isHost;
+    const cState = state.connInfo.state || 'connected';
+
+    let label = '';
+    let isWarn = false;
+    if (cState === 'connecting') {
+      label = '🟡 再接続中...（部屋確認中）';
+      isWarn = true;
+    } else if (cState === 'reconnecting') {
+      label = `🟡 再接続中... · ${humanCount}人`;
+      isWarn = true;
+    } else if (isHost) {
+      label = `🟢 接続中（ホスト） · ${humanCount}人`;
     } else {
-      el.lobbyConnDot.className = 'conn-dot';
-      el.lobbyModeText.textContent = state.view && state.view.isHost
-        ? 'オンライン待機室（親・ホスト）'
-        : 'オンライン待機室（合流済）';
+      label = `🟢 接続中（参加済み） · ${humanCount}人`;
+    }
+
+    if (el.lobbyConnPill) {
+      el.lobbyConnPill.className = 'conn-status-pill' + (isWarn ? ' is-reconnecting' : '');
+    }
+    el.lobbyModeText.textContent = label;
+
+    if (el.gameConnPill) {
+      el.gameConnPill.className = 'conn-status-pill is-mini' + (isWarn ? ' is-reconnecting' : '');
+      el.gameConnPill.textContent = label;
     }
   }
 
@@ -323,10 +369,16 @@
       saveNickname();
       el.btnJoinOnline.disabled = true;
       state.mode = 'online';
+      state.view = null;
       state.prevSeq = -1;
       state.prevPhase = '';
       switchScreen('lobby');
-      updateConnectionBadge('syncing');
+      el.lobbySeatsGrid.innerHTML =
+        '<div class="lobby-discovering-msg">🔍 アクティブなホストを確認中（約2.5秒）...</div>';
+      el.btnStartMatch.disabled = true;
+      el.btnStartMatchText.textContent = '部屋を確認中...';
+      el.btnStartMatchSub.textContent = '既存の部屋があれば自動で合流します';
+      updateConnectionBadge({ state: 'connecting', isHost: false, humanCount: 1 });
       try {
         await Net.enterTable(getNickname());
       } finally {
@@ -619,7 +671,7 @@
       showToast(view.eventToast, isWarn ? 'warn' : isJk ? 'joker' : 'info');
     }
 
-    updateConnectionBadge(state.mode === 'solo' ? 'solo' : 'online');
+    updateConnectionBadge();
 
     if (view.phase === 'lobby') {
       el.modalResult.classList.add('is-hidden');
@@ -699,7 +751,7 @@
     const rules = view.rules;
     const editable = view.isHost;
 
-    // Seats Grid
+    // Seats List + Individual Per-CPU Level Selector
     el.lobbySeatsGrid.innerHTML = '';
     view.seats.forEach((seat, idx) => {
       const isMe = !view.isSpectator && idx === view.mySeatIdx;
@@ -707,24 +759,34 @@
       const card = document.createElement('div');
       card.className = 'lobby-seat-card' + (!seat.isCpu ? ' is-human' : '') + (isMe ? ' is-me' : '');
 
+      const lvMeta = Engine.CPU_LEVEL_INFO[seat.cpuLv] || Engine.CPU_LEVEL_INFO[3];
       const roleText = seat.isCpu
-        ? `CPU Lv.${seat.cpuLv}`
-        : (isSeatHost ? '👑 ホスト' : '人間');
+        ? `Lv.${seat.cpuLv} ${lvMeta.name}`
+        : (isSeatHost ? 'ホスト' : 'プレイヤー');
 
       let html = `
         <div class="seat-card-top">
-          <span class="seat-num-tag">SEAT ${idx + 1}${seat.totalPts ? ` (${seat.totalPts}pt)` : ''}</span>
+          <div class="seat-identity">
+            <span class="seat-num-tag">SEAT ${idx + 1}${seat.totalPts ? ` (${seat.totalPts}pt)` : ''}</span>
+            <span class="seat-player-name">${escapeHtml(seat.name)}${isMe ? ' (あなた)' : ''}</span>
+          </div>
           <span class="seat-role-tag ${seat.isCpu ? 'is-cpu' : ''}">${roleText}</span>
         </div>
-        <div class="seat-player-name">${escapeHtml(seat.name)}${isMe ? ' (あなた)' : ''}</div>
       `;
 
       if (seat.isCpu) {
-        html += `<div class="seat-lv-mini" data-seat="${idx}">`;
+        html += `
+          <div class="seat-lv-row">
+            <span class="seat-lv-caption">強さ選択</span>
+            <div class="seat-lv-mini" data-seat="${idx}">
+        `;
         for (let lv = 1; lv <= 5; lv++) {
-          html += `<button type="button" data-lv="${lv}" class="${seat.cpuLv === lv ? 'is-selected' : ''}" ${!editable ? 'disabled' : ''}>L${lv}</button>`;
+          html += `<button type="button" data-lv="${lv}" class="${seat.cpuLv === lv ? 'is-selected' : ''}" ${!editable ? 'disabled' : ''}>Lv.${lv}</button>`;
         }
-        html += `</div>`;
+        html += `
+            </div>
+          </div>
+        `;
       }
       card.innerHTML = html;
 
@@ -743,14 +805,29 @@
       el.lobbySeatsGrid.appendChild(card);
     });
 
-    // Bulk CPU Level
+    // Bulk CPU Level & Individual Summary
+    const cpuSeats = view.seats.filter((s) => s.isCpu);
+    const allSameCpuLv =
+      cpuSeats.length > 0 && cpuSeats.every((s) => s.cpuLv === cpuSeats[0].cpuLv);
+    const activeUniformLv = allSameCpuLv ? cpuSeats[0].cpuLv : -1;
+
     el.bulkCpuButtons.querySelectorAll('button[data-lv]').forEach((btn) => {
       const lv = parseInt(btn.dataset.lv, 10);
-      btn.classList.toggle('is-selected', rules.bulkCpuLv === lv);
-      btn.disabled = !editable;
+      btn.classList.toggle('is-selected', lv === activeUniformLv);
+      btn.disabled = !editable || cpuSeats.length === 0;
     });
-    const lvInfo = Engine.CPU_LEVEL_INFO[rules.bulkCpuLv] || Engine.CPU_LEVEL_INFO[3];
-    el.cpuLvDesc.textContent = lvInfo.desc;
+
+    if (cpuSeats.length === 0) {
+      el.cpuLvDesc.textContent = '全員人間のプレイヤーが着席しています（CPUなし）';
+    } else if (allSameCpuLv) {
+      const lvInfo = Engine.CPU_LEVEL_INFO[activeUniformLv] || Engine.CPU_LEVEL_INFO[3];
+      el.cpuLvDesc.textContent = lvInfo.desc;
+    } else {
+      const breakdown = cpuSeats
+        .map((s) => `${s.name.replace(/^CPU\s*/, '')}:Lv.${s.cpuLv}`)
+        .join(' ／ ');
+      el.cpuLvDesc.textContent = `個別設定中（${breakdown}）`;
+    }
 
     // Rules Badges & Segmented Buttons
     el.rulesEditBadge.textContent = editable ? 'ホスト変更可・全員同期' : 'ホストの設定をリアルタイム同期中';
@@ -928,7 +1005,7 @@
     // Row 0: Corner + 13 Rank Column Headers (A..K)
     const corner = document.createElement('div');
     corner.className = 'board-corner';
-    corner.textContent = view.rules.akMode === 1 ? '⇄' : view.rules.akMode === 2 ? '🚇' : '★';
+    corner.textContent = view.rules.akMode === 1 ? '⇄' : view.rules.akMode === 2 ? '⇥' : '◆';
     frag.appendChild(corner);
 
     for (let r = 1; r <= 13; r++) {
