@@ -160,7 +160,7 @@
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       navigator.serviceWorker
-        .register('./sw.js?v=4')
+        .register('./sw.js?v=5')
         .then((reg) => {
           reg.update().catch(() => {});
         })
@@ -301,7 +301,7 @@
       el.lobbyModeText.textContent = '⚪ 1人練習（vs CPU）';
       if (el.gameConnPill) {
         el.gameConnPill.className = 'conn-status-pill is-mini is-solo';
-        el.gameConnPill.textContent = '⚪ 1人練習（vs CPU）';
+        el.gameConnPill.textContent = '練習';
       }
       return;
     }
@@ -333,7 +333,11 @@
 
     if (el.gameConnPill) {
       el.gameConnPill.className = 'conn-status-pill is-mini' + (isWarn ? ' is-reconnecting' : '');
-      el.gameConnPill.textContent = label;
+      if (cState === 'connecting' || cState === 'reconnecting') {
+        el.gameConnPill.textContent = '🟡再接続';
+      } else {
+        el.gameConnPill.textContent = isHost ? `🟢親·${humanCount}人` : `🟢${humanCount}人`;
+      }
     }
   }
 
@@ -996,25 +1000,25 @@
     // 1. Topbar chip
     el.gameRoundChip.textContent = `第${view.roundNum}戦・起点[${Engine.RANK_LABELS[view.centerRank]}]`;
 
-    // 1b. Active custom rules badge bar
-    const jkModeName = rules.jokerMode === 0 ? '単体' : rules.jokerMode === 1 ? 'セット' : '連続可';
+    // 1b. Active custom rules badge bar (compact single-row labels)
+    const jkModeShort = rules.jokerMode === 0 ? '単' : rules.jokerMode === 1 ? '組' : '連';
     const chips = [
       { k: '起点', v: Engine.RANK_LABELS[view.centerRank], on: true },
-      { k: 'パス上限', v: String(rules.maxPasses), on: rules.maxPasses > 0 },
-      { k: '戦略パス', v: rules.strategicPass === 1 ? 'ON' : 'OFF', on: rules.strategicPass === 1 },
+      { k: 'パス', v: String(rules.maxPasses), on: rules.maxPasses > 0 },
+      { k: '戦略', v: rules.strategicPass === 1 ? 'ON' : 'OFF', on: rules.strategicPass === 1 },
       {
-        k: rules.akMode === 2 ? 'トンネル' : 'AKリンク',
-        v: rules.akMode === 0 ? 'なし' : 'あり',
+        k: rules.akMode === 2 ? 'トンネル' : 'AK',
+        v: rules.akMode === 0 ? 'なし' : rules.akMode === 1 ? 'リンク' : '有',
         on: rules.akMode !== 0
       }
     ];
     if (rules.jokerCount > 0) {
       chips.push({
         k: 'JK',
-        v: `${rules.jokerCount}枚(${jkModeName}・${rules.jokerRecycle === 1 ? '回収' : '消滅'})`,
+        v: `${rules.jokerCount}(${jkModeShort}${rules.jokerRecycle === 1 ? '回' : '消'})`,
         on: true
       });
-      chips.push({ k: 'JKあがり', v: rules.jokerFinish === 1 ? '許可' : '禁止', on: rules.jokerFinish === 1 });
+      chips.push({ k: 'JK勝', v: rules.jokerFinish === 1 ? '可' : '禁', on: rules.jokerFinish === 1 });
     } else {
       chips.push({ k: 'JK', v: 'なし', on: false });
     }
