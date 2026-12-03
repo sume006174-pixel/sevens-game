@@ -160,7 +160,7 @@
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       navigator.serviceWorker
-        .register('./sw.js?v=6')
+        .register('./sw.js?v=7')
         .then((reg) => {
           reg.update().catch(() => {});
         })
@@ -716,8 +716,10 @@
     }
     if (next.phase !== 'play') return;
 
-    // Check if anyone busted on this step
-    const newlyBusted = next.seats.some((s, i) => s.status === 2 && prev.seats[i].status !== 2);
+    // Check if anyone busted or fell via Joker on this step
+    const newlyBusted = next.seats.some(
+      (s, i) => (s.status === 2 || s.status === 3) && prev.seats[i].status === 0
+    );
     if (newlyBusted) {
       Audio.playDobon();
       return;
@@ -1036,13 +1038,15 @@
 
       const statusSummary = seat.status === 0
         ? `<span class="opp-hand-count"><i class="mini-back"></i>${seat.handCount}枚</span><span class="opp-pass-pips">${passPipsHtml(seat.passesRemaining, view.rules.maxPasses)}</span>`
-        : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
+        : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : seat.status === 3 ? `🃏 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
 
       const flash = state.flash[sIdx];
       const flashing = !!flash && nowTs - flash.ts < 1100;
       const lastAct = seat.lastAct || '';
       let actHtml;
-      if (seat.status === 2) {
+      if (seat.status === 3) {
+        actHtml = `<div class="opp-last-act is-bust">🃏JK転落</div>`;
+      } else if (seat.status === 2) {
         actHtml = `<div class="opp-last-act is-bust">ドボン…</div>`;
       } else if (seat.status === 1) {
         actHtml = `<div class="opp-last-act is-win">${seat.rankOrder}位 上がり！</div>`;
@@ -1093,7 +1097,9 @@
     const me = view.seats[view.mySeatIdx];
     el.mySeatName.textContent = view.isSpectator ? '観戦中' : me.name;
     el.myPtsBadge.textContent = `${me.totalPts}pt`;
-    if (me.status === 2) {
+    if (me.status === 3) {
+      el.myPassDots.textContent = '🃏 ジョーカー最下位転落';
+    } else if (me.status === 2) {
       el.myPassDots.textContent = '脱落（ドボン）';
     } else if (me.status === 1) {
       el.myPassDots.textContent = `${me.rankOrder}位 上がり！`;
@@ -1425,7 +1431,9 @@
       .map((s) => {
         const isMe = !view.isSpectator && s.seatIdx === view.mySeatIdx;
         const ptsSign = s.roundPts >= 0 ? `+${s.roundPts}` : `${s.roundPts}`;
-        const stateBadge = s.status === 2
+        const stateBadge = s.status === 3
+          ? `<span class="result-state-tag is-joker-fall">🃏 ジョーカー最下位転落</span>`
+          : s.status === 2
           ? `<span class="result-state-tag is-bust">ドボン</span>`
           : `<span class="result-state-tag">上がり</span>`;
 

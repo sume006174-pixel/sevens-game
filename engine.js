@@ -172,7 +172,6 @@
       }
     }
     if (jokerCount >= 1) deck.push('JK1');
-    if (jokerCount >= 2) deck.push('JK2');
 
     for (let i = deck.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -507,10 +506,16 @@
 
       if (seat.passesUsed > rules.maxPasses) {
         // Elimination (ドボン): place all remaining normal cards onto board
-        seat.status = 2;
-        state.bustCounter++;
-        seat.rankOrder = 5 - state.bustCounter; // 1st bust -> 4th, 2nd bust -> 3rd, 3rd bust -> 2nd
-        seat.lastAct = 'ドボン💥';
+        const hadJoker = hand.some(isJokerCard);
+        seat.status = hadJoker ? 3 : 2; // 3 = Joker-hold automatic last-place fall!
+        if (!hadJoker) {
+          state.bustCounter++;
+          seat.rankOrder = 5 - state.bustCounter; // 1st bust -> lower, later bust -> higher
+          seat.lastAct = 'ドボン💥';
+        } else {
+          seat.rankOrder = 4;
+          seat.lastAct = '🃏JK転落';
+        }
 
         const revealed = [];
         for (const c of hand) {
@@ -522,7 +527,9 @@
         }
         state.hands[seatIdx] = [];
         state.lastPlayedSlots = revealed;
-        state.eventToast = `${seat.name}がパス上限超過で脱落（ドボン）！`;
+        state.eventToast = hadJoker
+          ? `🃏 ${seat.name}がジョーカー所持で最下位に転落！`
+          : `${seat.name}がパス上限超過で脱落（ドボン）！`;
 
         if (!checkRoundCompletion(state)) {
           advanceTurn(state);
@@ -586,17 +593,28 @@
 
     if (stillActive.length === 1) {
       const lastIdx = stillActive[0];
-      const usedRanks = new Set(state.seats.map((s) => s.rankOrder).filter((r) => r > 0));
-      let remainingRank = 4;
-      for (let r = 1; r <= 4; r++) {
-        if (!usedRanks.has(r)) {
-          remainingRank = r;
-          break;
+      const lastHand = state.hands[lastIdx] || [];
+      const hasJokerLeft = lastHand.some(isJokerCard);
+
+      if (hasJokerLeft) {
+        // Holding Joker at the end -> immediate Joker last-place fall!
+        state.seats[lastIdx].status = 3;
+        state.seats[lastIdx].rankOrder = 4;
+        state.seats[lastIdx].lastAct = '🃏JK転落';
+        state.eventToast = `🃏 ${state.seats[lastIdx].name}がジョーカー所持で最下位に転落！`;
+      } else {
+        const usedRanks = new Set(state.seats.map((s) => s.rankOrder).filter((r) => r > 0));
+        let remainingRank = 4;
+        for (let r = 1; r <= 4; r++) {
+          if (!usedRanks.has(r)) {
+            remainingRank = r;
+            break;
+          }
         }
+        state.seats[lastIdx].status = 1;
+        state.seats[lastIdx].rankOrder = remainingRank;
+        state.seats[lastIdx].lastAct = remainingRank === 1 ? '1位 勝利🎉' : `${remainingRank}位`;
       }
-      state.seats[lastIdx].status = 1;
-      state.seats[lastIdx].rankOrder = remainingRank;
-      state.seats[lastIdx].lastAct = remainingRank === 1 ? '1位 勝利🎉' : `${remainingRank}位`;
     }
 
     finalizeRoundScores(state);
@@ -604,6 +622,23 @@
   }
 
   function finalizeRoundScores(state) {
+    // Recompute final rankings:
+    //   1) Finished (status === 1), ordered by finish order
+    //   2) Normal Dobon (status === 2), later bust ranks higher than earlier bust
+    //   3) Joker last-place fall (status === 3), unconditionally pushed to 4th (last)
+    const order = [0, 1, 2, 3].sort((aIdx, bIdx) => {
+      const a = state.seats[aIdx];
+      const b = state.seats[bIdx];
+      const ga = a.status === 1 ? 0 : a.status === 2 ? 1 : 2;
+      const gb = b.status === 1 ? 0 : b.status === 2 ? 1 : 2;
+      if (ga !== gb) return ga - gb;
+      return (a.rankOrder || 9) - (b.rankOrder || 9);
+    });
+
+    order.forEach((seatIdx, pos) => {
+      state.seats[seatIdx].rankOrder = pos + 1;
+    });
+
     const PTS_BY_RANK = { 1: 30, 2: 15, 3: 5, 4: 0 };
     let winnerIdx = 0;
     let loserIdx = 3;
@@ -611,12 +646,17 @@
     state.seats.forEach((seat, idx) => {
       const r = seat.rankOrder || 4;
       let pts = PTS_BY_RANK[r] !== undefined ? PTS_BY_RANK[r] : 0;
-      if (seat.status === 2) pts -= 5; // Dobon penalty
+      if (seat.status === 2 || seat.status === 3) pts -= 5; // Dobon / Joker-fall penalty
       seat.roundPts = pts;
       seat.totalPts = (seat.totalPts || 0) + pts;
       if (r === 1) winnerIdx = idx;
       if (r === 4) loserIdx = idx;
     });
+
+    const jkFallSeat = state.seats.find((s) => s.status === 3);
+    if (jkFallSeat) {
+      state.eventToast = `🃏 ${jkFallSeat.name}がジョーカー所持で最下位に転落！`;
+    }
 
     state.lastWinnerRank = clampRank(state.lastPlayedRankBySeat[winnerIdx] || state.centerRank);
     state.loserSeat = loserIdx;
@@ -983,7 +1023,7 @@
       maxPasses: rArr[0] ?? 3,
       strategicPass: rArr[1] ?? 0,
       akMode: rArr[2] ?? 0,
-      jokerCount: rArr[3] ?? 1,
+      jokerCount: (rArr[3] ?? 1) >= 1 ? 1 : 0,
       jokerFinish: rArr[6] ?? 0,
       centerMode: rArr[7] ?? 0,
       centerSub: rArr[8] ?? 0,
