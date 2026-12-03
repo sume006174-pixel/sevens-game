@@ -1,0 +1,1254 @@
+/**
+ * ROYAL SEVENS — Main iPhone Lounge UI Controller
+ * Connects Solo / Online state, 4x13 Board, Auto-Overlapping Hand, Joker UX, Audio, Modals & PWA.
+ */
+(function () {
+  const Engine = window.SevensEngine;
+  const Audio = window.SevensAudio;
+  const Net = window.SevensNet;
+
+  const state = {
+    mode: 'none',          // 'none' | 'solo' | 'online'
+    soloFullState: null,
+    soloCpuTimer: null,
+    view: null,            // Sanitized view rendered by UI
+    prevSeq: -1,
+    prevPhase: '',
+    lastToastSeq: -1,
+    selectedJokerId: null, // 'JK1' | 'JK2' | null
+    cpuFast: localStorage.getItem('sevens_cpu_fast') === '1',
+    confirmResolver: null
+  };
+
+  /* ==================== DOM Elements ==================== */
+  const el = {
+    screens: {
+      top: document.getElementById('screen-top'),
+      lobby: document.getElementById('screen-lobby'),
+      game: document.getElementById('screen-game')
+    },
+    inputNickname: document.getElementById('input-nickname'),
+    btnJoinOnline: document.getElementById('btn-join-online'),
+    btnStartSolo: document.getElementById('btn-start-solo'),
+
+    // Lobby
+    btnLobbyLeave: document.getElementById('btn-lobby-leave'),
+    lobbyConnDot: document.getElementById('lobby-conn-dot'),
+    lobbyModeText: document.getElementById('lobby-mode-text'),
+    lobbySeatsGrid: document.getElementById('lobby-seats-grid'),
+    bulkCpuButtons: document.getElementById('bulk-cpu-buttons'),
+    cpuLvDesc: document.getElementById('cpu-lv-desc'),
+    rulesEditBadge: document.getElementById('rules-edit-badge'),
+    jokerSubRules: document.getElementById('joker-sub-rules'),
+    centerCustomBox: document.getElementById('center-custom-box'),
+    customCenterRanks: document.getElementById('custom-center-ranks'),
+    centerLinkedBox: document.getElementById('center-linked-box'),
+    linkedNextPreview: document.getElementById('linked-next-preview'),
+    btnStartMatch: document.getElementById('btn-start-match'),
+    btnStartMatchText: document.getElementById('btn-start-match-text'),
+    btnStartMatchSub: document.getElementById('btn-start-match-sub'),
+
+    // Game
+    btnGameLeave: document.getElementById('btn-game-leave'),
+    gameRoundChip: document.getElementById('game-round-chip'),
+    gameRulePills: document.getElementById('game-rule-pills'),
+    btnCpuSpeed: document.getElementById('btn-cpu-speed'),
+    opponentsBar: document.getElementById('opponents-bar'),
+    boardGrid: document.getElementById('board-grid'),
+    mySeatName: document.getElementById('my-seat-name'),
+    myPtsBadge: document.getElementById('my-pts-badge'),
+    myPassDots: document.getElementById('my-pass-dots'),
+    turnPrompt: document.getElementById('turn-prompt'),
+    btnCancelJoker: document.getElementById('btn-cancel-joker'),
+    btnEndTurn: document.getElementById('btn-end-turn'),
+    btnPass: document.getElementById('btn-pass'),
+    handContainer: document.getElementById('hand-container'),
+
+    // Modals & Toasts
+    modalResult: document.getElementById('modal-result'),
+    resultRoundLabel: document.getElementById('result-round-label'),
+    resultRankings: document.getElementById('result-rankings'),
+    resultOriginBox: document.getElementById('result-origin-box'),
+    resultOriginLabel: document.getElementById('result-origin-label'),
+    resultOriginPicker: document.getElementById('result-origin-picker'),
+    btnNextRound: document.getElementById('btn-next-round'),
+    btnBackLobby: document.getElementById('btn-back-lobby'),
+    btnResultLeave: document.getElementById('btn-result-leave'),
+
+    modalRules: document.getElementById('modal-rules'),
+    btnCloseRules: document.getElementById('btn-close-rules'),
+
+    modalConfirm: document.getElementById('modal-confirm'),
+    confirmTitle: document.getElementById('confirm-title'),
+    confirmMessage: document.getElementById('confirm-message'),
+    btnConfirmCancel: document.getElementById('btn-confirm-cancel'),
+    btnConfirmOk: document.getElementById('btn-confirm-ok'),
+
+    toastStack: document.getElementById('toast-stack')
+  };
+
+  /* ==================== Initialization ==================== */
+
+  function init() {
+    initAppleTouchIcon();
+    registerPwaServiceWorker();
+    initSavedNickname();
+    initRankPickers();
+    bindGlobalControls();
+    bindLobbyControls();
+    bindGameControls();
+    bindHandResizeObserver();
+    syncAudioLabels();
+    syncCpuSpeedLabel();
+
+    Net.getCpuDelayMs = () => (state.cpuFast ? 240 : 720);
+    Net.onViewUpdate = (view) => handleIncomingView(view);
+    Net.onToast = (msg, kind) => showToast(msg, kind);
+    Net.onConnectionChange = (connStatus) => updateConnectionBadge(connStatus);
+
+    // Prevent iOS Safari pinch/double-tap zoom edge cases
+    document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+  }
+
+  function initAppleTouchIcon() {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 180;
+      canvas.height = 180;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const grad = ctx.createRadialGradient(90, 68, 12, 90, 90, 125);
+      grad.addColorStop(0, '#12543c');
+      grad.addColorStop(1, '#04140e');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 180, 180);
+
+      ctx.strokeStyle = '#d4af37';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(10, 10, 160, 160);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(46, 26, 88, 128);
+      ctx.strokeStyle = '#d4af37';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(46, 26, 88, 128);
+
+      ctx.fillStyle = '#08291d';
+      ctx.font = 'bold 62px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('7', 90, 100);
+
+      ctx.fillStyle = '#c82337';
+      ctx.font = '26px sans-serif';
+      ctx.fillText('♠♥', 90, 138);
+
+      const link = document.getElementById('apple-touch-icon-link');
+      if (link) link.href = canvas.toDataURL('image/png');
+    } catch (_) {}
+  }
+
+  function registerPwaServiceWorker() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  function initSavedNickname() {
+    try {
+      const saved = localStorage.getItem('sevens_nickname');
+      if (saved) {
+        el.inputNickname.value = saved;
+      } else {
+        const suffix = Math.floor(100 + Math.random() * 900);
+        el.inputNickname.value = `プレイヤー${suffix}`;
+      }
+    } catch (_) {
+      el.inputNickname.value = 'ゲスト';
+    }
+
+    el.inputNickname.addEventListener('change', saveNickname);
+    el.inputNickname.addEventListener('blur', saveNickname);
+  }
+
+  function getNickname() {
+    const val = (el.inputNickname.value || '').trim().slice(0, 10);
+    return val || 'ゲスト';
+  }
+
+  function saveNickname() {
+    try {
+      localStorage.setItem('sevens_nickname', getNickname());
+    } catch (_) {}
+  }
+
+  function initRankPickers() {
+    [el.customCenterRanks, el.resultOriginPicker].forEach((container, isResultPicker) => {
+      container.innerHTML = '';
+      for (let r = 1; r <= 13; r++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.rank = String(r);
+        btn.textContent = Engine.RANK_LABELS[r];
+        btn.addEventListener('click', () => {
+          Audio.playTap();
+          if (isResultPicker === 0) {
+            // Lobby custom center rank
+            modifyRules((rules) => {
+              rules.customCenter = r;
+            });
+          } else {
+            // Result 4th-place origin picker
+            handleLoserOriginPick(r);
+          }
+        });
+        container.appendChild(btn);
+      }
+    });
+  }
+
+  /* ==================== Toast & Custom Confirm Modal ==================== */
+
+  function showToast(message, variant = 'info') {
+    if (!message) return;
+    const div = document.createElement('div');
+    div.className = 'toast-item' + (variant === 'warn' ? ' is-warn' : variant === 'joker' ? ' is-joker' : '');
+    div.textContent = message;
+    el.toastStack.appendChild(div);
+
+    while (el.toastStack.children.length > 3) {
+      el.toastStack.removeChild(el.toastStack.firstChild);
+    }
+
+    setTimeout(() => {
+      if (div.parentNode) div.parentNode.removeChild(div);
+    }, 2600);
+  }
+
+  function showConfirm(title, message, okLabel = '退出する') {
+    el.confirmTitle.textContent = title;
+    el.confirmMessage.textContent = message;
+    el.btnConfirmOk.textContent = okLabel;
+    el.modalConfirm.classList.remove('is-hidden');
+    return new Promise((resolve) => {
+      state.confirmResolver = resolve;
+    });
+  }
+
+  function resolveConfirm(ans) {
+    el.modalConfirm.classList.add('is-hidden');
+    if (state.confirmResolver) {
+      const fn = state.confirmResolver;
+      state.confirmResolver = null;
+      fn(ans);
+    }
+  }
+
+  /* ==================== Global & Screen Controls ==================== */
+
+  function switchScreen(name) {
+    Object.entries(el.screens).forEach(([key, node]) => {
+      node.classList.toggle('is-active', key === name);
+    });
+    if (name === 'game') {
+      requestAnimationFrame(() => recalculateHandOverlap());
+    }
+  }
+
+  function syncAudioLabels() {
+    const muted = Audio.muted;
+    document.querySelectorAll('.js-mute-label').forEach((node) => {
+      const inTop = node.closest('#screen-top') !== null;
+      node.textContent = muted ? (inTop ? '🔇 OFF' : '🔇') : (inTop ? '🔊 ON' : '🔊');
+    });
+  }
+
+  function syncCpuSpeedLabel() {
+    el.btnCpuSpeed.textContent = state.cpuFast ? '⚡高速' : '⚡普通';
+  }
+
+  function updateConnectionBadge(status) {
+    if (state.mode === 'solo') {
+      el.lobbyConnDot.className = 'conn-dot is-solo';
+      el.lobbyModeText.textContent = '1人練習モード（vs CPU）';
+      return;
+    }
+    if (status === 'syncing') {
+      el.lobbyConnDot.className = 'conn-dot is-syncing';
+      el.lobbyModeText.textContent = '同期中...';
+    } else {
+      el.lobbyConnDot.className = 'conn-dot';
+      el.lobbyModeText.textContent = state.view && state.view.isHost
+        ? 'オンライン待機室（親・ホスト）'
+        : 'オンライン待機室（合流済）';
+    }
+  }
+
+  function bindGlobalControls() {
+    document.querySelectorAll('.js-btn-mute').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Audio.toggleMute();
+        syncAudioLabels();
+      });
+    });
+
+    document.querySelectorAll('.js-btn-rules').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Audio.playTap();
+        el.modalRules.classList.remove('is-hidden');
+      });
+    });
+
+    el.btnCloseRules.addEventListener('click', () => {
+      Audio.playTap();
+      el.modalRules.classList.add('is-hidden');
+    });
+
+    el.modalRules.addEventListener('click', (e) => {
+      if (e.target === el.modalRules) el.modalRules.classList.add('is-hidden');
+    });
+
+    el.btnConfirmCancel.addEventListener('click', () => {
+      Audio.playTap();
+      resolveConfirm(false);
+    });
+    el.btnConfirmOk.addEventListener('click', () => {
+      Audio.playTap();
+      resolveConfirm(true);
+    });
+
+    // Top Screen Entry Buttons
+    el.btnJoinOnline.addEventListener('click', async () => {
+      Audio.playTap();
+      saveNickname();
+      el.btnJoinOnline.disabled = true;
+      state.mode = 'online';
+      state.prevSeq = -1;
+      state.prevPhase = '';
+      switchScreen('lobby');
+      updateConnectionBadge('syncing');
+      try {
+        await Net.enterTable(getNickname());
+      } finally {
+        el.btnJoinOnline.disabled = false;
+      }
+    });
+
+    el.btnStartSolo.addEventListener('click', () => {
+      Audio.playTap();
+      saveNickname();
+      enterSoloMode();
+    });
+  }
+
+  /* ==================== Solo Mode Controller ==================== */
+
+  function enterSoloMode() {
+    Net.leaveTable(false);
+    stopSoloCpuTimer();
+    state.mode = 'solo';
+    state.prevSeq = -1;
+    state.prevPhase = '';
+    state.soloFullState = Engine.createInitialTableState('solo_me', getNickname());
+    updateConnectionBadge('solo');
+    emitSoloView();
+  }
+
+  function emitSoloView() {
+    if (!state.soloFullState) return;
+    const view = Engine.createSanitizedView(state.soloFullState, 'solo_me');
+    handleIncomingView(view);
+  }
+
+  function scheduleSoloCpuIfNeeded() {
+    stopSoloCpuTimer();
+    const st = state.soloFullState;
+    if (state.mode !== 'solo' || !st || st.phase !== 'play') return;
+    const cur = st.seats[st.currentSeat];
+    if (!cur || !cur.isCpu || cur.status !== 0) return;
+
+    const delay = state.cpuFast ? 220 : 700;
+    state.soloCpuTimer = setTimeout(() => {
+      if (state.mode !== 'solo' || !state.soloFullState || state.soloFullState.phase !== 'play') return;
+      const idx = state.soloFullState.currentSeat;
+      const seat = state.soloFullState.seats[idx];
+      if (!seat || !seat.isCpu || seat.status !== 0) return;
+
+      const mv = Engine.chooseCpuMove(state.soloFullState, idx);
+      if (mv) {
+        Engine.applyMove(state.soloFullState, idx, mv);
+        emitSoloView();
+        scheduleSoloCpuIfNeeded();
+      }
+    }, delay);
+  }
+
+  function stopSoloCpuTimer() {
+    if (state.soloCpuTimer) {
+      clearTimeout(state.soloCpuTimer);
+      state.soloCpuTimer = null;
+    }
+  }
+
+  /* ==================== Unified Command Dispatchers ==================== */
+
+  function canEditLobbyRules() {
+    return state.view && state.view.isHost && state.view.phase === 'lobby';
+  }
+
+  function modifyRules(mutator) {
+    if (!canEditLobbyRules()) {
+      showToast('ルール変更はホストのみ可能です', 'warn');
+      return;
+    }
+    if (state.mode === 'solo') {
+      mutator(state.soloFullState.rules, state.soloFullState.seats);
+      state.soloFullState.eventToast = '';
+      state.soloFullState.seq++;
+      emitSoloView();
+    } else if (state.mode === 'online') {
+      Net.updateRulesAsHost(mutator);
+    }
+  }
+
+  function dispatchStartMatch() {
+    if (!state.view || !state.view.isHost) return;
+    state.selectedJokerId = null;
+    if (state.mode === 'solo') {
+      Engine.startNewRound(state.soloFullState);
+      emitSoloView();
+      scheduleSoloCpuIfNeeded();
+    } else {
+      Net.startMatchAsHost();
+    }
+  }
+
+  function dispatchReturnToLobby() {
+    if (!state.view || !state.view.isHost) return;
+    state.selectedJokerId = null;
+    if (state.mode === 'solo') {
+      stopSoloCpuTimer();
+      state.soloFullState.phase = 'lobby';
+      state.soloFullState.eventToast = '';
+      state.soloFullState.seq++;
+      emitSoloView();
+    } else {
+      Net.returnToLobbyAsHost();
+    }
+  }
+
+  function dispatchMove(moveObj) {
+    state.selectedJokerId = null;
+    if (state.mode === 'solo') {
+      const ok = Engine.applyMove(state.soloFullState, 0, moveObj);
+      if (ok) {
+        emitSoloView();
+        scheduleSoloCpuIfNeeded();
+      }
+    } else if (state.mode === 'online') {
+      Net.submitMove(moveObj);
+    }
+  }
+
+  function handleLoserOriginPick(rank) {
+    if (!state.view || state.view.phase !== 'res') return;
+    if (state.view.loserSeat !== state.view.mySeatIdx || state.view.isSpectator) {
+      showToast('最下位プレイヤーのみ次戦の起点を選択できます', 'warn');
+      return;
+    }
+    if (state.mode === 'solo') {
+      state.soloFullState.nextCenterChoice = rank;
+      state.soloFullState.eventToast = `次戦の起点を「${Engine.RANK_LABELS[rank]}」に設定しました`;
+      state.soloFullState.seq++;
+      emitSoloView();
+    } else {
+      Net.submitLoserOriginChoice(rank);
+    }
+  }
+
+  async function requestLeaveTable() {
+    if (state.view && state.view.phase === 'play') {
+      const msg = state.mode === 'online'
+        ? '対局から退出しますか？（あなたの席はCPUが自動で引き継ぎます）'
+        : '練習対局を終了してトップ画面に戻りますか？';
+      const ok = await showConfirm('テーブル退出', msg, '退出する');
+      if (!ok) return;
+    }
+    stopSoloCpuTimer();
+    if (state.mode === 'online') {
+      Net.leaveTable(true);
+    }
+    state.mode = 'none';
+    state.soloFullState = null;
+    state.view = null;
+    state.selectedJokerId = null;
+    el.modalResult.classList.add('is-hidden');
+    switchScreen('top');
+  }
+
+  /* ==================== Bind Lobby & Game UI Controls ==================== */
+
+  function bindLobbyControls() {
+    el.btnLobbyLeave.addEventListener('click', () => {
+      Audio.playTap();
+      requestLeaveTable();
+    });
+
+    // Bulk CPU level buttons
+    el.bulkCpuButtons.querySelectorAll('button[data-lv]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Audio.playTap();
+        const lv = parseInt(btn.dataset.lv, 10);
+        modifyRules((rules, seats) => {
+          rules.bulkCpuLv = lv;
+          seats.forEach((s) => {
+            if (s.isCpu) s.cpuLv = lv;
+          });
+        });
+      });
+    });
+
+    // Segmented rule controls
+    document.querySelectorAll('.seg-group[data-rule]').forEach((group) => {
+      const ruleKey = group.dataset.rule;
+      group.querySelectorAll('button[data-val]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          Audio.playTap();
+          const val = parseInt(btn.dataset.val, 10);
+          modifyRules((rules) => {
+            rules[ruleKey] = val;
+          });
+        });
+      });
+    });
+
+    el.btnStartMatch.addEventListener('click', () => {
+      Audio.playTap();
+      dispatchStartMatch();
+    });
+  }
+
+  function bindGameControls() {
+    el.btnGameLeave.addEventListener('click', () => {
+      Audio.playTap();
+      requestLeaveTable();
+    });
+
+    el.btnCpuSpeed.addEventListener('click', () => {
+      Audio.playTap();
+      state.cpuFast = !state.cpuFast;
+      try {
+        localStorage.setItem('sevens_cpu_fast', state.cpuFast ? '1' : '0');
+      } catch (_) {}
+      syncCpuSpeedLabel();
+      showToast(state.cpuFast ? 'CPU速度：高速' : 'CPU速度：普通');
+    });
+
+    el.btnCancelJoker.addEventListener('click', () => {
+      Audio.playTap();
+      state.selectedJokerId = null;
+      renderGameScreen();
+    });
+
+    el.btnEndTurn.addEventListener('click', () => {
+      Audio.playTap();
+      dispatchMove({ type: 'end_turn' });
+    });
+
+    el.btnPass.addEventListener('click', async () => {
+      if (!state.view) return;
+      const passMove = state.view.legalMoves.find((m) => m.type === 'pass');
+      if (!passMove) return;
+
+      if (passMove.willBust && passMove.isStrategic) {
+        const ok = await showConfirm(
+          'ドボン確認',
+          '残りパス回数が0回のため、今パスすると脱落（ドボン）になります。本当にパスしますか？',
+          'パス（脱落）'
+        );
+        if (!ok) return;
+      }
+      dispatchMove({ type: 'pass' });
+    });
+
+    // Result Modal Buttons
+    el.btnNextRound.addEventListener('click', () => {
+      Audio.playTap();
+      if (!state.view || !state.view.isHost) {
+        showToast('ホストが次の試合を開始するのを待っています', 'info');
+        return;
+      }
+      dispatchStartMatch();
+    });
+
+    el.btnBackLobby.addEventListener('click', () => {
+      Audio.playTap();
+      if (!state.view || !state.view.isHost) {
+        showToast('ホストのみ待機室へ戻せます', 'info');
+        return;
+      }
+      dispatchReturnToLobby();
+    });
+
+    el.btnResultLeave.addEventListener('click', () => {
+      Audio.playTap();
+      requestLeaveTable();
+    });
+  }
+
+  /* ==================== View Transition & Sound Triggering ==================== */
+
+  function handleIncomingView(view) {
+    const prevView = state.view;
+    state.view = view;
+
+    // Clear joker selection whenever turn or sequence changes
+    if (!prevView || prevView.seq !== view.seq || prevView.currentSeat !== view.currentSeat) {
+      state.selectedJokerId = null;
+    }
+
+    // Trigger procedural Web Audio effects on state transitions
+    if (prevView && view.seq !== prevView.seq) {
+      triggerTransitionAudio(prevView, view);
+    }
+
+    if (view.eventToast && view.seq !== state.lastToastSeq) {
+      state.lastToastSeq = view.seq;
+      const isWarn = view.eventToast.includes('ドボン') || view.eventToast.includes('途絶');
+      const isJk = view.eventToast.includes('ジョーカー');
+      showToast(view.eventToast, isWarn ? 'warn' : isJk ? 'joker' : 'info');
+    }
+
+    updateConnectionBadge(state.mode === 'solo' ? 'solo' : 'online');
+
+    if (view.phase === 'lobby') {
+      el.modalResult.classList.add('is-hidden');
+      switchScreen('lobby');
+      renderLobbyScreen();
+    } else if (view.phase === 'play') {
+      el.modalResult.classList.add('is-hidden');
+      switchScreen('game');
+      renderGameScreen();
+    } else if (view.phase === 'res') {
+      switchScreen('game');
+      renderGameScreen();
+      renderResultModal();
+    }
+  }
+
+  function triggerTransitionAudio(prev, next) {
+    if (next.phase === 'res' && prev.phase !== 'res') {
+      Audio.playWin();
+      return;
+    }
+    if (next.phase === 'play' && prev.phase !== 'play') {
+      Audio.playCard();
+      return;
+    }
+    if (next.phase !== 'play') return;
+
+    // Check if anyone busted on this step
+    const newlyBusted = next.seats.some((s, i) => s.status === 2 && prev.seats[i].status !== 2);
+    if (newlyBusted) {
+      Audio.playDobon();
+      return;
+    }
+
+    // Check if anyone finished (上がり)
+    const newlyWon = next.seats.some((s, i) => s.status === 1 && prev.seats[i].status !== 1);
+    if (newlyWon) {
+      Audio.playWin();
+      return;
+    }
+
+    // Check if someone passed
+    const newlyPassed = next.seats.some((s, i) => s.passesUsed > prev.seats[i].passesUsed);
+    if (newlyPassed) {
+      Audio.playPass();
+      return;
+    }
+
+    // Check if a Joker was placed or recycled
+    if (next.eventToast && next.eventToast.includes('回収')) {
+      Audio.playRecycle();
+      return;
+    }
+    let prevJkOnBoard = 0;
+    let nextJkOnBoard = 0;
+    Engine.SUITS.forEach((suit) => {
+      for (let r = 1; r <= 13; r++) {
+        if (prev.board[suit][r].startsWith('JK')) prevJkOnBoard++;
+        if (next.board[suit][r].startsWith('JK')) nextJkOnBoard++;
+      }
+    });
+    if (nextJkOnBoard > prevJkOnBoard) {
+      Audio.playJoker();
+      return;
+    }
+
+    if (next.lastPlayedSlots && next.lastPlayedSlots.length > 0) {
+      Audio.playCard();
+    }
+  }
+
+  /* ==================== Render Lobby Screen ==================== */
+
+  function renderLobbyScreen() {
+    const view = state.view;
+    if (!view) return;
+    const rules = view.rules;
+    const editable = view.isHost;
+
+    // Seats Grid
+    el.lobbySeatsGrid.innerHTML = '';
+    view.seats.forEach((seat, idx) => {
+      const isMe = !view.isSpectator && idx === view.mySeatIdx;
+      const isSeatHost = !seat.isCpu && seat.clientId === view.hostId;
+      const card = document.createElement('div');
+      card.className = 'lobby-seat-card' + (!seat.isCpu ? ' is-human' : '') + (isMe ? ' is-me' : '');
+
+      const roleText = seat.isCpu
+        ? `CPU Lv.${seat.cpuLv}`
+        : (isSeatHost ? '👑 ホスト' : '人間');
+
+      let html = `
+        <div class="seat-card-top">
+          <span class="seat-num-tag">SEAT ${idx + 1}${seat.totalPts ? ` (${seat.totalPts}pt)` : ''}</span>
+          <span class="seat-role-tag ${seat.isCpu ? 'is-cpu' : ''}">${roleText}</span>
+        </div>
+        <div class="seat-player-name">${escapeHtml(seat.name)}${isMe ? ' (あなた)' : ''}</div>
+      `;
+
+      if (seat.isCpu) {
+        html += `<div class="seat-lv-mini" data-seat="${idx}">`;
+        for (let lv = 1; lv <= 5; lv++) {
+          html += `<button type="button" data-lv="${lv}" class="${seat.cpuLv === lv ? 'is-selected' : ''}" ${!editable ? 'disabled' : ''}>L${lv}</button>`;
+        }
+        html += `</div>`;
+      }
+      card.innerHTML = html;
+
+      if (seat.isCpu && editable) {
+        card.querySelectorAll('button[data-lv]').forEach((b) => {
+          b.addEventListener('click', () => {
+            Audio.playTap();
+            const lv = parseInt(b.dataset.lv, 10);
+            modifyRules((_, seats) => {
+              seats[idx].cpuLv = lv;
+            });
+          });
+        });
+      }
+
+      el.lobbySeatsGrid.appendChild(card);
+    });
+
+    // Bulk CPU Level
+    el.bulkCpuButtons.querySelectorAll('button[data-lv]').forEach((btn) => {
+      const lv = parseInt(btn.dataset.lv, 10);
+      btn.classList.toggle('is-selected', rules.bulkCpuLv === lv);
+      btn.disabled = !editable;
+    });
+    const lvInfo = Engine.CPU_LEVEL_INFO[rules.bulkCpuLv] || Engine.CPU_LEVEL_INFO[3];
+    el.cpuLvDesc.textContent = lvInfo.desc;
+
+    // Rules Badges & Segmented Buttons
+    el.rulesEditBadge.textContent = editable ? 'ホスト変更可・全員同期' : 'ホストの設定をリアルタイム同期中';
+
+    document.querySelectorAll('.seg-group[data-rule]').forEach((group) => {
+      const key = group.dataset.rule;
+      const curVal = rules[key];
+      group.querySelectorAll('button[data-val]').forEach((btn) => {
+        btn.classList.toggle('is-selected', parseInt(btn.dataset.val, 10) === curVal);
+        btn.disabled = !editable;
+      });
+    });
+
+    // Conditional Rule Sub-panels
+    el.jokerSubRules.classList.toggle('is-hidden', rules.jokerCount === 0);
+    el.centerCustomBox.classList.toggle('is-hidden', rules.centerMode !== 1);
+    el.centerLinkedBox.classList.toggle('is-hidden', rules.centerMode !== 2);
+
+    el.customCenterRanks.querySelectorAll('button[data-rank]').forEach((btn) => {
+      btn.classList.toggle('is-selected', parseInt(btn.dataset.rank, 10) === rules.customCenter);
+      btn.disabled = !editable;
+    });
+
+    if (rules.centerMode === 2) {
+      if (view.roundNum === 0) {
+        el.linkedNextPreview.textContent = '初回は「7」起点、2戦目から自動連動します';
+      } else {
+        const nextR = rules.centerSub === 0 ? view.lastWinnerRank : view.nextCenterChoice;
+        el.linkedNextPreview.textContent = `次戦（第${view.roundNum + 1}戦）の予定起点：「${Engine.RANK_LABELS[nextR]}」`;
+      }
+    }
+
+    // Start Button
+    const humanCount = view.seats.filter((s) => !s.isCpu).length;
+    const cpuCount = 4 - humanCount;
+    el.btnStartMatch.disabled = !editable;
+    if (editable) {
+      el.btnStartMatchText.textContent = view.roundNum > 0 ? `第${view.roundNum + 1}戦をスタート` : '対局スタート';
+      el.btnStartMatchSub.textContent = `人間${humanCount}人 ＋ CPU${cpuCount}人で開始します`;
+    } else {
+      el.btnStartMatchText.textContent = 'ホストの開始を待っています...';
+      el.btnStartMatchSub.textContent = `現在 人間${humanCount}人が参加中`;
+    }
+  }
+
+  /* ==================== Render Game Screen (Board + Opponents + Hand) ==================== */
+
+  function renderGameScreen() {
+    const view = state.view;
+    if (!view) return;
+    const rules = view.rules;
+    const isMyTurn = !view.isSpectator && view.phase === 'play' && view.currentSeat === view.mySeatIdx;
+
+    // 1. Topbar Chips
+    el.gameRoundChip.textContent = `第${view.roundNum}戦・起点[${Engine.RANK_LABELS[view.centerRank]}]`;
+
+    const tags = [];
+    tags.push(`パス${rules.maxPasses}`);
+    if (rules.strategicPass === 1) tags.push('戦略パス');
+    if (rules.akMode === 1) tags.push('AKリンク');
+    if (rules.akMode === 2) tags.push('トンネル');
+    if (rules.jokerCount > 0) {
+      const mName = rules.jokerMode === 0 ? '単' : rules.jokerMode === 1 ? '組' : '連';
+      tags.push(`JK×${rules.jokerCount}(${mName})`);
+    }
+    el.gameRulePills.innerHTML = tags.map((t) => `<span class="mini-rule-tag">${t}</span>`).join('');
+
+    // 2. Opponents Bar (relative clockwise seats: +1, +2, +3 from mySeatIdx)
+    el.opponentsBar.innerHTML = '';
+    for (let offset = 1; offset <= 3; offset++) {
+      const sIdx = (view.mySeatIdx + offset) % 4;
+      const seat = view.seats[sIdx];
+      const isTurn = view.phase === 'play' && view.currentSeat === sIdx;
+      const div = document.createElement('div');
+      div.className =
+        'opp-card' +
+        (isTurn ? ' is-turn' : '') +
+        (seat.status === 1 ? ' is-finished' : '') +
+        (seat.status === 2 ? ' is-busted' : '');
+
+      const badge = seat.isCpu
+        ? `<span class="opp-lv-badge">Lv.${seat.cpuLv}</span>`
+        : (seat.clientId === view.hostId ? `<span class="opp-lv-badge">👑</span>` : '');
+
+      const actClass = seat.status === 2 ? 'is-bust' : seat.status === 1 ? 'is-win' : '';
+      const statusSummary = seat.status === 0
+        ? `<span class="opp-hand-count">🂠 ${seat.handCount}枚</span><span>パス残${seat.passesRemaining}</span>`
+        : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
+
+      div.innerHTML = `
+        <div class="opp-top-line">
+          <span class="opp-name">${escapeHtml(seat.name)}</span>
+          ${badge}
+        </div>
+        <div class="opp-stats-line">${statusSummary}</div>
+        <div class="opp-last-act ${actClass}">${escapeHtml(seat.lastAct || (isTurn ? '思考中...' : '—'))}</div>
+      `;
+      el.opponentsBar.appendChild(div);
+    }
+
+    // 3. Determine Active Joker Target Moves (when player tapped a Joker in hand)
+    const jokerTargetsMap = {};     // 'S8' -> moveObj
+    const jokerPartnerSlots = {};   // 'S9' -> moveObj (in set mode)
+    const setPartnerCardsMap = {};  // 'S9' -> moveObj (for hand highlight in set mode)
+
+    if (isMyTurn && state.selectedJokerId) {
+      view.legalMoves.forEach((m) => {
+        if (m.type === 'joker_single' || m.type === 'joker_cont') {
+          jokerTargetsMap[`${m.suit}${m.rank}`] = m;
+        } else if (m.type === 'joker_set') {
+          jokerTargetsMap[`${m.suit}${m.jokerRank}`] = m;
+          jokerPartnerSlots[`${m.suit}${m.cardRank}`] = m;
+          if (!setPartnerCardsMap[m.card]) {
+            setPartnerCardsMap[m.card] = m;
+          }
+        }
+      });
+    }
+
+    // 4. Render 4 Suits x 13 Ranks Board Grid
+    renderBoardGrid(view, isMyTurn, jokerTargetsMap, jokerPartnerSlots);
+
+    // 5. Render My Status & Action Controls
+    const me = view.seats[view.mySeatIdx];
+    el.mySeatName.textContent = view.isSpectator ? '観戦中' : me.name;
+    el.myPtsBadge.textContent = `${me.totalPts}pt`;
+    el.myPassDots.textContent = me.status === 2
+      ? '脱落（ドボン）'
+      : me.status === 1
+      ? `${me.rankOrder}位 上がり！`
+      : `パス残: ${me.passesRemaining}/${rules.maxPasses}`;
+    el.myPassDots.classList.toggle('is-danger', me.status === 0 && me.passesRemaining === 0);
+
+    // Turn Prompt
+    el.turnPrompt.className = 'turn-prompt';
+    if (view.phase === 'res') {
+      el.turnPrompt.textContent = '対局終了';
+    } else if (isMyTurn) {
+      if (state.selectedJokerId) {
+        el.turnPrompt.classList.add('is-joker-mode');
+        el.turnPrompt.textContent = rules.jokerMode === 1
+          ? '🃏 セット出し：紫枠のスロットかカードをタップ'
+          : '🃏 配置する紫枠のスロットをタップ';
+      } else if (view.playedJokerInTurn) {
+        el.turnPrompt.classList.add('is-my-turn');
+        el.turnPrompt.textContent = '✨ 続けて出すか「ターン終了」';
+      } else {
+        el.turnPrompt.classList.add('is-my-turn');
+        el.turnPrompt.textContent = '✨ あなたの番です';
+      }
+    } else {
+      const curSeat = view.seats[view.currentSeat];
+      el.turnPrompt.textContent = curSeat ? `${curSeat.name} の番` : '進行中...';
+    }
+
+    // Buttons: Cancel Joker / End Turn / Pass
+    el.btnCancelJoker.classList.toggle('is-hidden', !(isMyTurn && state.selectedJokerId));
+    const canEndTurn = isMyTurn && view.legalMoves.some((m) => m.type === 'end_turn');
+    el.btnEndTurn.classList.toggle('is-hidden', !canEndTurn);
+
+    const passMove = isMyTurn ? view.legalMoves.find((m) => m.type === 'pass') : null;
+    el.btnPass.classList.toggle('is-hidden', canEndTurn);
+    el.btnPass.disabled = !passMove;
+    el.btnPass.classList.toggle('is-dobon-warn', !!(passMove && passMove.willBust));
+    el.btnPass.textContent = passMove && passMove.willBust ? 'パス(脱落)' : 'パス';
+
+    // 6. Render My Overlapping Hand
+    renderHand(view, isMyTurn, setPartnerCardsMap);
+  }
+
+  function renderBoardGrid(view, isMyTurn, jokerTargetsMap, jokerPartnerSlots) {
+    const frag = document.createDocumentFragment();
+    const lastSet = new Set(view.lastPlayedSlots || []);
+
+    // Row 0: Corner + 13 Rank Column Headers (A..K)
+    const corner = document.createElement('div');
+    corner.className = 'board-corner';
+    corner.textContent = view.rules.akMode === 1 ? '⇄' : view.rules.akMode === 2 ? '🚇' : '★';
+    frag.appendChild(corner);
+
+    for (let r = 1; r <= 13; r++) {
+      const colHead = document.createElement('div');
+      colHead.className = 'board-col-head' + (r === view.centerRank ? ' is-origin' : '');
+      colHead.textContent = Engine.RANK_LABELS[r];
+      frag.appendChild(colHead);
+    }
+
+    // Rows 1..4: Each Suit (S, H, D, C) x 13 Slots
+    Engine.SUITS.forEach((suit) => {
+      const sHead = document.createElement('div');
+      sHead.className = `board-suit-head suit-${suit.toLowerCase()}`;
+      const tDir = view.tunnelDir[suit] || 0;
+      const lockBadge = view.rules.akMode === 2 && tDir !== 0
+        ? `<span class="suit-tunnel-lock">${tDir === -1 ? '←🔒' : '→🔒'}</span>`
+        : '';
+      sHead.innerHTML = `<span>${Engine.SUIT_SYMBOLS[suit]}</span>${lockBadge}`;
+      frag.appendChild(sHead);
+
+      for (let r = 1; r <= 13; r++) {
+        const key = `${suit}${r}`;
+        const cellVal = view.board[suit][r];
+        const isOriginCol = r === view.centerRank;
+        const isOpenSlot = cellVal === '0' && !!view.openSlotsMap[key];
+        const jkTargetMove = jokerTargetsMap[key] || null;
+        const jkPartnerMove = jokerPartnerSlots[key] || null;
+
+        const slot = document.createElement('div');
+        let cls = `board-slot suit-${suit.toLowerCase()}`;
+        if (isOriginCol) cls += ' is-origin-col';
+        if (cellVal === '1') cls += ' has-real';
+        else if (cellVal === 'JK1' || cellVal === 'JK2') cls += ' has-joker';
+        else if (isOpenSlot) cls += ' is-playable-slot';
+
+        if (jkTargetMove) cls += ' is-joker-target';
+        else if (jkPartnerMove) cls += ' is-joker-partner-slot';
+
+        if (lastSet.has(key)) cls += ' is-just-played';
+        slot.className = cls;
+
+        if (cellVal === '1') {
+          slot.innerHTML = `
+            <span class="slot-rank">${Engine.RANK_LABELS[r]}</span>
+            <span class="slot-suit">${Engine.SUIT_SYMBOLS[suit]}</span>
+          `;
+        } else if (cellVal === 'JK1' || cellVal === 'JK2') {
+          slot.innerHTML = `
+            <span class="slot-rank">JK★</span>
+            <span class="slot-suit">${Engine.RANK_LABELS[r]}</span>
+          `;
+        } else {
+          slot.innerHTML = `<span class="slot-ghost">${Engine.RANK_LABELS[r]}</span>`;
+        }
+
+        // Tap board slot to place Joker (or play matching normal card directly!)
+        if (isMyTurn && (jkTargetMove || jkPartnerMove)) {
+          slot.addEventListener('click', () => {
+            dispatchMove(jkTargetMove || jkPartnerMove);
+          });
+        } else if (isMyTurn && !state.selectedJokerId) {
+          const directCardMove = view.legalMoves.find((m) => m.type === 'card' && m.suit === suit && m.rank === r);
+          if (directCardMove) {
+            slot.style.cursor = 'pointer';
+            slot.addEventListener('click', () => {
+              dispatchMove(directCardMove);
+            });
+          }
+        }
+
+        frag.appendChild(slot);
+      }
+    });
+
+    el.boardGrid.innerHTML = '';
+    el.boardGrid.appendChild(frag);
+  }
+
+  /* ==================== Render Overlapping Hand (Zero Horizontal Scroll!) ==================== */
+
+  function renderHand(view, isMyTurn, setPartnerCardsMap) {
+    el.handContainer.innerHTML = '';
+    const hand = view.myHand || [];
+
+    if (view.isSpectator) {
+      el.handContainer.innerHTML = `<div class="hand-empty-msg">現在4人対局中のため観戦モードです</div>`;
+      return;
+    }
+
+    const me = view.seats[view.mySeatIdx];
+    if (hand.length === 0) {
+      const msg = me.status === 2
+        ? '💥 パス上限超過により脱落（ドボン）'
+        : `🎉 ${me.rankOrder || ''}位 上がり！他の対局者を待っています`;
+      el.handContainer.innerHTML = `<div class="hand-empty-msg">${msg}</div>`;
+      return;
+    }
+
+    const hasAnyJokerLegalMove = isMyTurn && view.legalMoves.some(
+      (m) => m.type === 'joker_single' || m.type === 'joker_cont' || m.type === 'joker_set'
+    );
+
+    hand.forEach((cardId, idx) => {
+      const parsed = Engine.parseCard(cardId);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.card = cardId;
+      btn.style.zIndex = String(10 + idx);
+
+      let cls = 'hand-card';
+      if (parsed.isJoker) {
+        cls += ' is-joker';
+      } else {
+        cls += ` suit-${parsed.suit.toLowerCase()}`;
+      }
+
+      const normalMove = isMyTurn ? view.legalMoves.find((m) => m.type === 'card' && m.card === cardId) : null;
+      const isJokerPlayable = parsed.isJoker && hasAnyJokerLegalMove;
+      const isSelectedJk = state.selectedJokerId === cardId;
+      const setPartnerMove = setPartnerCardsMap[cardId] || null;
+
+      if (!isMyTurn) {
+        cls += ' is-waiting';
+      } else if (state.selectedJokerId) {
+        if (isSelectedJk) {
+          cls += ' is-selected';
+        } else if (setPartnerMove) {
+          cls += ' is-set-partner';
+        } else {
+          cls += ' is-dimmed';
+        }
+      } else if (normalMove || isJokerPlayable) {
+        cls += ' is-playable';
+      } else {
+        cls += ' is-dimmed';
+      }
+
+      btn.className = cls;
+
+      // Top-left vertical Rank + Suit index so heavy card overlap stays 100% readable!
+      const tlRank = parsed.isJoker ? 'JK' : Engine.RANK_LABELS[parsed.rank];
+      const tlSuit = parsed.isJoker ? '★' : Engine.SUIT_SYMBOLS[parsed.suit];
+      const centerPip = parsed.isJoker ? '🃏' : Engine.SUIT_SYMBOLS[parsed.suit];
+
+      btn.innerHTML = `
+        <span class="card-corner-tl">
+          <span class="card-corner-rank">${tlRank}</span>
+          <span class="card-corner-suit">${tlSuit}</span>
+        </span>
+        <span class="card-center-pip">${centerPip}</span>
+      `;
+
+      btn.addEventListener('click', () => {
+        if (!isMyTurn) return;
+
+        if (parsed.isJoker) {
+          if (!isJokerPlayable) {
+            if (view.rules.jokerFinish === 0 && hand.length === 1) {
+              showToast('最後の1枚をジョーカーで上がることはできません', 'warn');
+            } else if (view.rules.jokerMode === 1) {
+              showToast('セット出しできる1つ先のカードが手札にありません', 'warn');
+            }
+            return;
+          }
+          Audio.playTap();
+          state.selectedJokerId = state.selectedJokerId === cardId ? null : cardId;
+          renderGameScreen();
+          return;
+        }
+
+        if (state.selectedJokerId && setPartnerMove) {
+          dispatchMove(setPartnerMove);
+          return;
+        }
+
+        if (state.selectedJokerId) {
+          // Tapping another card cancels joker selection if that card is playable
+          state.selectedJokerId = null;
+          if (normalMove) {
+            dispatchMove(normalMove);
+          } else {
+            renderGameScreen();
+          }
+          return;
+        }
+
+        if (normalMove) {
+          dispatchMove(normalMove);
+        }
+      });
+
+      el.handContainer.appendChild(btn);
+    });
+
+    recalculateHandOverlap();
+  }
+
+  function recalculateHandOverlap() {
+    const cards = Array.from(el.handContainer.querySelectorAll('.hand-card'));
+    const n = cards.length;
+    if (n === 0) return;
+
+    cards[0].style.marginLeft = '0px';
+    if (n === 1) return;
+
+    const containerWidth = el.handContainer.clientWidth || 360;
+    const cardWidth = cards[0].offsetWidth || 58;
+    const maxGap = 4;
+
+    if (n * cardWidth + (n - 1) * maxGap <= containerWidth - 4) {
+      for (let i = 1; i < n; i++) {
+        cards[i].style.marginLeft = `${maxGap}px`;
+      }
+      return;
+    }
+
+    // Negative margin-left so ALL N cards fit inside containerWidth with zero horizontal overflow!
+    const step = Math.floor((containerWidth - cardWidth - 4) / (n - 1));
+    const negMargin = step - cardWidth;
+    for (let i = 1; i < n; i++) {
+      cards[i].style.marginLeft = `${negMargin}px`;
+    }
+  }
+
+  function bindHandResizeObserver() {
+    if ('ResizeObserver' in window) {
+      const ro = new ResizeObserver(() => {
+        recalculateHandOverlap();
+      });
+      ro.observe(el.handContainer);
+    }
+    window.addEventListener('resize', () => recalculateHandOverlap());
+    window.addEventListener('orientationchange', () => {
+      setTimeout(recalculateHandOverlap, 120);
+    });
+  }
+
+  /* ==================== Render Result Modal ==================== */
+
+  function renderResultModal() {
+    const view = state.view;
+    if (!view || view.phase !== 'res') return;
+
+    el.resultRoundLabel.textContent = `ROUND ${view.roundNum} RESULT`;
+
+    const sortedSeats = view.seats
+      .map((s, idx) => ({ ...s, seatIdx: idx }))
+      .sort((a, b) => (a.rankOrder || 4) - (b.rankOrder || 4));
+
+    const medals = { 1: '🥇 1位', 2: '🥈 2位', 3: '🥉 3位', 4: '4位' };
+    el.resultRankings.innerHTML = sortedSeats
+      .map((s) => {
+        const isMe = !view.isSpectator && s.seatIdx === view.mySeatIdx;
+        const ptsSign = s.roundPts >= 0 ? `+${s.roundPts}` : `${s.roundPts}`;
+        const stateBadge = s.status === 2
+          ? `<span class="result-state-tag is-bust">ドボン</span>`
+          : `<span class="result-state-tag">上がり</span>`;
+
+        return `
+          <div class="result-row rank-${s.rankOrder}">
+            <div class="result-row-left">
+              <span class="result-medal">${medals[s.rankOrder] || `${s.rankOrder}位`}</span>
+              <span class="result-player-name">${escapeHtml(s.name)}${isMe ? ' (あなた)' : ''}</span>
+              ${stateBadge}
+            </div>
+            <div class="result-pts-col">
+              <div class="result-round-pts">${ptsSign} pt</div>
+              <div class="result-total-pts">通算 ${s.totalPts} pt</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Linked Center Origin Display / Picker
+    const rules = view.rules;
+    if (rules.centerMode === 2) {
+      el.resultOriginBox.classList.remove('is-hidden');
+      if (rules.centerSub === 0) {
+        // 前回1位の上がり札
+        el.resultOriginLabel.textContent = `次戦の起点：1位の上がり札「${Engine.RANK_LABELS[view.lastWinnerRank]}」`;
+        el.resultOriginPicker.classList.add('is-hidden');
+      } else {
+        // 前回最下位が選択
+        const loserSeatObj = view.seats[view.loserSeat];
+        const amILoser = !view.isSpectator && view.loserSeat === view.mySeatIdx;
+        el.resultOriginPicker.classList.remove('is-hidden');
+
+        if (amILoser) {
+          el.resultOriginLabel.textContent = `あなたが最下位のため次戦の起点を選択できます（現在: ${Engine.RANK_LABELS[view.nextCenterChoice]}）`;
+        } else if (loserSeatObj && loserSeatObj.isCpu) {
+          el.resultOriginLabel.textContent = `最下位（${loserSeatObj.name}）が次戦の起点「${Engine.RANK_LABELS[view.nextCenterChoice]}」を選択しました`;
+        } else {
+          el.resultOriginLabel.textContent = `最下位（${loserSeatObj ? loserSeatObj.name : '4位'}）が次戦の起点を選択中...（現在: ${Engine.RANK_LABELS[view.nextCenterChoice]}）`;
+        }
+
+        el.resultOriginPicker.querySelectorAll('button[data-rank]').forEach((btn) => {
+          const r = parseInt(btn.dataset.rank, 10);
+          btn.classList.toggle('is-selected', r === view.nextCenterChoice);
+          btn.disabled = !amILoser;
+        });
+      }
+    } else {
+      el.resultOriginBox.classList.add('is-hidden');
+    }
+
+    el.btnNextRound.textContent = view.isHost ? '次の試合へ（連戦）' : 'ホストの次戦開始待ち...';
+    el.btnNextRound.disabled = !view.isHost;
+    el.btnBackLobby.disabled = !view.isHost;
+
+    el.modalResult.classList.remove('is-hidden');
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="カスタム7並べ">
+  <meta name="theme-color" content="#072218">
+  <meta name="format-detection" content="telephone=no">
+  <title>ROYAL SEVENS — 4人対戦カスタム7並べ</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308291d'/%3E%3Crect x='15' y='8' width='34' height='48' rx='5' fill='%23fff' stroke='%23d4af37' stroke-width='2.5'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='24' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='32' y='51' text-anchor='middle' font-size='11' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%2308291d'/%3E%3Crect x='42' y='24' width='96' height='132' rx='14' fill='%23fff' stroke='%23d4af37' stroke-width='6'/%3E%3Ctext x='90' y='104' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='64' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='90' y='140' text-anchor='middle' font-size='28' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E" id="apple-touch-icon-link">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- ==================== 1. TOP SCREEN ==================== -->
+    <section id="screen-top" class="screen is-active" aria-label="トップ画面">
+      <header class="top-utility-bar">
+        <div class="brand-chip">4P CARD LOUNGE</div>
+        <div class="utility-actions">
+          <button type="button" class="icon-pill js-btn-mute" aria-label="効果音切替">
+            <span class="js-mute-label">🔊 ON</span>
+          </button>
+          <button type="button" class="icon-pill js-btn-rules" aria-label="ルール確認">
+            📖 ルール
+          </button>
+        </div>
+      </header>
+
+      <div class="top-center-wrap">
+        <div class="hero-crest" aria-hidden="true">
+          <div class="crest-cards">
+            <span class="mini-hero-card suit-s">♠7</span>
+            <span class="mini-hero-card suit-h is-center">♥7</span>
+            <span class="mini-hero-card suit-d">♦7</span>
+          </div>
+          <p class="hero-sub-en">PRIVATE TABLE EDITION</p>
+          <h1 class="hero-title">ROYAL SEVENS</h1>
+          <p class="hero-subtitle">4人対戦カスタム7並べ</p>
+        </div>
+
+        <div class="glass-card entry-panel">
+          <label class="field-label" for="input-nickname">プレイヤー名</label>
+          <div class="nickname-input-wrap">
+            <input
+              id="input-nickname"
+              type="text"
+              maxlength="10"
+              autocomplete="nickname"
+              enterkeyhint="done"
+              placeholder="ニックネーム（10文字まで）"
+            >
+          </div>
+
+          <button type="button" id="btn-join-online" class="btn-gold btn-large">
+            <span class="btn-main-text">テーブルに入る</span>
+            <span class="btn-sub-text">URL共有の仲間と自動合流・最大4人</span>
+          </button>
+
+          <button type="button" id="btn-start-solo" class="btn-glass btn-large">
+            <span class="btn-main-text">1人で練習（vs CPU）</span>
+            <span class="btn-sub-text">オフライン即開始・全カスタム設定対応</span>
+          </button>
+        </div>
+
+        <p class="pwa-tip">
+          iPhoneの共有メニュー「ホーム画面に追加」で全画面アプリとして遊べます
+        </p>
+      </div>
+    </section>
+
+    <!-- ==================== 2. LOBBY SCREEN ==================== -->
+    <section id="screen-lobby" class="screen" aria-label="テーブル待機・ルール設定">
+      <header class="top-utility-bar">
+        <button type="button" id="btn-lobby-leave" class="icon-pill">← 退出</button>
+        <div class="lobby-mode-indicator">
+          <span id="lobby-conn-dot" class="conn-dot"></span>
+          <span id="lobby-mode-text">オンライン待機室</span>
+        </div>
+        <div class="utility-actions">
+          <button type="button" class="icon-pill js-btn-mute" aria-label="効果音切替">
+            <span class="js-mute-label">🔊</span>
+          </button>
+          <button type="button" class="icon-pill js-btn-rules">📖 ルール</button>
+        </div>
+      </header>
+
+      <div class="lobby-scroll-area">
+        <!-- Seats Panel -->
+        <div class="glass-card lobby-section">
+          <div class="section-head">
+            <h2 class="section-title">テーブル着席状況</h2>
+            <span id="lobby-host-note" class="section-badge">空き席はCPUが自動参戦</span>
+          </div>
+          <div id="lobby-seats-grid" class="lobby-seats-grid"></div>
+
+          <div class="bulk-cpu-row">
+            <span class="rule-label">CPU強さ一括</span>
+            <div id="bulk-cpu-buttons" class="seg-group seg-compact">
+              <button type="button" data-lv="1">Lv.1</button>
+              <button type="button" data-lv="2">Lv.2</button>
+              <button type="button" data-lv="3">Lv.3</button>
+              <button type="button" data-lv="4">Lv.4</button>
+              <button type="button" data-lv="5">Lv.5</button>
+            </div>
+          </div>
+          <p id="cpu-lv-desc" class="rule-hint">Lv.3 スタンダード：端カードを意識して列を伸ばし不要な開放を回避</p>
+        </div>
+
+        <!-- Custom Rules Panel -->
+        <div class="glass-card lobby-section">
+          <div class="section-head">
+            <h2 class="section-title">カスタムルール設定</h2>
+            <span id="rules-edit-badge" class="section-badge is-gold">ホスト変更可・全員同期</span>
+          </div>
+
+          <!-- 1. Pass & Strategic Pass -->
+          <div class="rule-row">
+            <span class="rule-label">パス回数上限</span>
+            <div class="seg-group" data-rule="maxPasses">
+              <button type="button" data-val="0">0回</button>
+              <button type="button" data-val="1">1回</button>
+              <button type="button" data-val="2">2回</button>
+              <button type="button" data-val="3">3回</button>
+            </div>
+          </div>
+
+          <div class="rule-row">
+            <span class="rule-label">戦略パス</span>
+            <div class="seg-group" data-rule="strategicPass">
+              <button type="button" data-val="0">なし（不可）</button>
+              <button type="button" data-val="1">あり（任意可）</button>
+            </div>
+          </div>
+
+          <!-- 2. AK Link / Tunnel -->
+          <div class="rule-row">
+            <span class="rule-label">AKリンク / トンネル</span>
+            <div class="seg-group" data-rule="akMode">
+              <button type="button" data-val="0">なし</button>
+              <button type="button" data-val="1">AKリンク</button>
+              <button type="button" data-val="2">トンネル</button>
+            </div>
+          </div>
+
+          <!-- 3. Joker Settings -->
+          <div class="rule-row">
+            <span class="rule-label">ジョーカー枚数</span>
+            <div class="seg-group" data-rule="jokerCount">
+              <button type="button" data-val="0">なし</button>
+              <button type="button" data-val="1">1枚</button>
+              <button type="button" data-val="2">2枚</button>
+            </div>
+          </div>
+
+          <div id="joker-sub-rules" class="sub-rules-box">
+            <div class="rule-row">
+              <span class="rule-label">ジョーカー使い方</span>
+              <div class="seg-group" data-rule="jokerMode">
+                <button type="button" data-val="0">単体</button>
+                <button type="button" data-val="1">セット</button>
+                <button type="button" data-val="2">連続可</button>
+              </div>
+            </div>
+
+            <div class="rule-row">
+              <span class="rule-label">ジョーカー受け取り</span>
+              <div class="seg-group" data-rule="jokerRecycle">
+                <button type="button" data-val="1">あり（回収）</button>
+                <button type="button" data-val="0">なし（消滅）</button>
+              </div>
+            </div>
+
+            <div class="rule-row">
+              <span class="rule-label">ジョーカーあがり</span>
+              <div class="seg-group" data-rule="jokerFinish">
+                <button type="button" data-val="0">禁止</button>
+                <button type="button" data-val="1">許可</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Center / Origin -->
+          <div class="rule-row">
+            <span class="rule-label">起点（センター）</span>
+            <div class="seg-group" data-rule="centerMode">
+              <button type="button" data-val="0">7固定</button>
+              <button type="button" data-val="1">自由指定</button>
+              <button type="button" data-val="2">前回連動</button>
+            </div>
+          </div>
+
+          <div id="center-custom-box" class="sub-rules-box is-hidden">
+            <span class="rule-sub-label">開始する起点の数字を選択</span>
+            <div id="custom-center-ranks" class="rank-picker-grid"></div>
+          </div>
+
+          <div id="center-linked-box" class="sub-rules-box is-hidden">
+            <div class="rule-row">
+              <span class="rule-label">連動方式</span>
+              <div class="seg-group" data-rule="centerSub">
+                <button type="button" data-val="0">前回1位の上がり札</button>
+                <button type="button" data-val="1">前回最下位が選択</button>
+              </div>
+            </div>
+            <p id="linked-next-preview" class="rule-hint">初回は「7」起点、2戦目から自動連動します</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="lobby-footer">
+        <button type="button" id="btn-start-match" class="btn-gold btn-large">
+          <span id="btn-start-match-text" class="btn-main-text">対局スタート</span>
+          <span id="btn-start-match-sub" class="btn-sub-text">人間1〜4人・不足分はCPUが自動補完</span>
+        </button>
+      </footer>
+    </section>
+
+    <!-- ==================== 3. GAME SCREEN ==================== -->
+    <section id="screen-game" class="screen" aria-label="対局画面">
+      <!-- Compact Header -->
+      <header class="game-topbar">
+        <div class="topbar-left">
+          <button type="button" id="btn-game-leave" class="icon-pill is-compact">退出</button>
+          <span id="game-round-chip" class="round-chip">第1戦・起点[7]</span>
+        </div>
+        <div id="game-rule-pills" class="game-rule-pills"></div>
+        <div class="topbar-right">
+          <button type="button" id="btn-cpu-speed" class="icon-pill is-compact" title="CPU速度切替">⚡普通</button>
+          <button type="button" class="icon-pill is-compact js-btn-mute" aria-label="効果音切替">
+            <span class="js-mute-label">🔊</span>
+          </button>
+          <button type="button" class="icon-pill is-compact js-btn-rules" aria-label="ルール">?</button>
+        </div>
+      </header>
+
+      <!-- 3 Opponents Row -->
+      <div id="opponents-bar" class="opponents-bar" aria-label="対戦相手情報"></div>
+
+      <!-- 4 Suits x 13 Ranks Felt Board -->
+      <div class="board-stage">
+        <div id="board-grid" class="board-grid" role="grid" aria-label="盤面 4スート13列"></div>
+      </div>
+
+      <!-- Turn Banner & Action Controls -->
+      <div class="action-bar">
+        <div class="my-meta-box">
+          <div class="my-name-line">
+            <span id="my-seat-name" class="my-seat-name">あなた</span>
+            <span id="my-pts-badge" class="my-pts-badge">0pt</span>
+          </div>
+          <div id="my-pass-dots" class="my-pass-info">パス残: 3</div>
+        </div>
+
+        <div id="turn-prompt" class="turn-prompt">待機中...</div>
+
+        <div class="action-buttons">
+          <button type="button" id="btn-cancel-joker" class="btn-action is-cancel is-hidden">取消</button>
+          <button type="button" id="btn-end-turn" class="btn-action is-gold is-hidden">ターン終了</button>
+          <button type="button" id="btn-pass" class="btn-action is-pass" disabled>パス</button>
+        </div>
+      </div>
+
+      <!-- Overlapping Hand Area ( strictly no horizontal scroll ) -->
+      <div class="hand-dock" aria-label="自分の手札">
+        <div id="hand-container" class="hand-container"></div>
+      </div>
+    </section>
+
+    <!-- ==================== RESULT MODAL ==================== -->
+    <div id="modal-result" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <div class="glass-card modal-panel result-panel">
+        <div class="result-header">
+          <p id="result-round-label" class="result-kicker">ROUND 1 RESULT</p>
+          <h2 id="result-title" class="result-title">対局結果</h2>
+        </div>
+
+        <div id="result-rankings" class="result-rankings"></div>
+
+        <!-- Next Origin Picker / Info when Linked Origin is enabled -->
+        <div id="result-origin-box" class="result-origin-box is-hidden">
+          <p id="result-origin-label" class="rule-sub-label">次戦の起点カード</p>
+          <div id="result-origin-picker" class="rank-picker-grid"></div>
+        </div>
+
+        <div class="result-actions">
+          <button type="button" id="btn-next-round" class="btn-gold">次の試合へ（連戦）</button>
+          <div class="result-sub-actions">
+            <button type="button" id="btn-back-lobby" class="btn-glass">ルール変更・待機室</button>
+            <button type="button" id="btn-result-leave" class="btn-glass is-danger">退出</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== RULES MODAL ==================== -->
+    <div id="modal-rules" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title">
+      <div class="glass-card modal-panel rules-panel">
+        <div class="modal-head-sticky">
+          <h2 id="rules-modal-title" class="section-title">カスタム7並べ ルールガイド</h2>
+          <button type="button" id="btn-close-rules" class="icon-pill is-compact">✕ 閉じる</button>
+        </div>
+        <div class="rules-content">
+          <section class="rule-doc-sec">
+            <h3>♠ 基本ルール・開始順</h3>
+            <p>各スート（♠♥♦♣）の<strong>起点カード（通常は7）</strong>を最初に場へ並べ、<strong>♠の起点カードを持っていた人</strong>から時計回りにスタートします。場のカードに隣り合う数字を出していき、手札をすべて出し切った順（上がり）で順位が決まります。</p>
+          </section>
+          <section class="rule-doc-sec">
+            <h3>💨 パス上限・ドボン・戦略パス</h3>
+            <ul>
+              <li><strong>パス上限（0〜3回）</strong>：上限を超えてパスすると<strong>脱落（ドボン）</strong>となり、残りの通常カードがすべて場の正しい位置に配置されます（ジョーカーは消滅）。先に脱落した人から下位になります。</li>
+              <li><strong>戦略パス</strong>：「あり」のときは出せるカードがあっても温存・妨害のために任意パスが可能です。「なし」のときは出せる手がある限りパスできません。</li>
+            </ul>
+          </section>
+          <section class="rule-doc-sec">
+            <h3>🔄 AKリンク / トンネル</h3>
+            <ul>
+              <li><strong>なし</strong>：AとKはつながりません。</li>
+              <li><strong>AKリンク</strong>：AとKが隣り合い、端まで届くと反対側へ循環接続します（両方向から進行可能）。</li>
+              <li><strong>トンネル</strong>：AとKは隣り合いますが、どちらかの端（AまたはK）を突破して反対側へ抜けた瞬間、そのスートは<strong>抜けた方向への一方通行のみ</strong>となり、反対側からの展開がロックされます。</li>
+            </ul>
+          </section>
+          <section class="rule-doc-sec">
+            <h3>🃏 ジョーカー設定</h3>
+            <ul>
+              <li><strong>単体</strong>：現在出せる空きスロットにジョーカー1枚だけを配置します。</li>
+              <li><strong>セット</strong>：ジョーカー単体では出せず、1つ飛ばした先の手札カードと2枚セットで同時配置します（例：場に7があるとき、8にJK＋9に手札の9）。</li>
+              <li><strong>連続可</strong>：ジョーカー配置後、続けて手札からもう1枚カードを出せます（「ターン終了」ボタンでジョーカーのみで終えることも可能）。</li>
+              <li><strong>受け取り（回収）</strong>：「あり」なら場のジョーカー位置の本来のカードを出した人がジョーカーを手札に回収します。「なし」なら本来のカードに置き換わりジョーカーは消滅します。</li>
+              <li><strong>ジョーカーあがり</strong>：「禁止」のときは手札の最後の1枚をジョーカー単体で出して上がることができません。</li>
+            </ul>
+          </section>
+          <section class="rule-doc-sec">
+            <h3>🎯 起点（センター）とCPU強さ</h3>
+            <ul>
+              <li><strong>起点変更</strong>：7固定／自由指定（A〜K）／前回連動（前回1位の上がり札、または前回最下位プレイヤーが次戦の数字を指名）から選べます。</li>
+              <li><strong>CPU Lv.1〜Lv.5</strong>：Lv.1（ランダム）〜Lv.5（パス履歴から相手の詰まりを推測し、止め・戦略パス・ジョーカー・トンネルを最適運用）まで席ごとに設定可能です。</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== CONFIRM DIALOG MODAL ==================== -->
+    <div id="modal-confirm" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="glass-card modal-panel confirm-panel">
+        <h3 id="confirm-title" class="section-title">確認</h3>
+        <p id="confirm-message" class="confirm-message"></p>
+        <div class="confirm-actions">
+          <button type="button" id="btn-confirm-cancel" class="btn-glass">キャンセル</button>
+          <button type="button" id="btn-confirm-ok" class="btn-gold">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TOAST CONTAINER ==================== -->
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+  </div>
+
+  <script defer src="./audio.js"></script>
+  <script defer src="./engine.js"></script>
+  <script defer src="./net.js"></script>
+  <script defer src="./app.js"></script>
+</body>
+</html>
