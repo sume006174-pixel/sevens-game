@@ -58,7 +58,6 @@
     btnGameLeave: document.getElementById('btn-game-leave'),
     gameRoundChip: document.getElementById('game-round-chip'),
     gameConnPill: document.getElementById('game-conn-pill'),
-    gameRulePills: document.getElementById('game-rule-pills'),
     btnCpuSpeed: document.getElementById('btn-cpu-speed'),
     opponentsBar: document.getElementById('opponents-bar'),
     boardGrid: document.getElementById('board-grid'),
@@ -66,10 +65,7 @@
     myPtsBadge: document.getElementById('my-pts-badge'),
     myPassDots: document.getElementById('my-pass-dots'),
     turnPrompt: document.getElementById('smart-guide'),
-    tickerNew: document.getElementById('ticker-new'),
-    tickerOld: document.getElementById('ticker-old'),
     btnCancelJoker: document.getElementById('btn-cancel-joker'),
-    btnEndTurn: document.getElementById('btn-end-turn'),
     btnPass: document.getElementById('btn-pass'),
     handContainer: document.getElementById('hand-container'),
 
@@ -110,7 +106,7 @@
     syncAudioLabels();
     syncCpuSpeedLabel();
 
-    Net.getCpuDelayMs = () => (state.cpuFast ? 240 : 720);
+    Net.getCpuDelayMs = () => (state.cpuFast ? 100 : 280);
     Net.onViewUpdate = (view) => handleIncomingView(view);
     Net.onToast = (msg, kind) => showToast(msg, kind);
     Net.onConnectionChange = (connStatus) => updateConnectionBadge(connStatus);
@@ -160,7 +156,7 @@
   function registerPwaServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       navigator.serviceWorker
-        .register('./sw.js?v=8')
+        .register('./sw.js?v=9')
         .then((reg) => {
           reg.update().catch(() => {});
         })
@@ -288,7 +284,8 @@
   }
 
   function syncCpuSpeedLabel() {
-    el.btnCpuSpeed.textContent = state.cpuFast ? '速度:高速' : '速度:普通';
+    el.btnCpuSpeed.textContent = state.cpuFast ? '▶▶' : '▶';
+    el.btnCpuSpeed.classList.toggle('is-fast', state.cpuFast);
   }
 
   function updateConnectionBadge(connArg) {
@@ -430,7 +427,7 @@
     const cur = st.seats[st.currentSeat];
     if (!cur || !cur.isCpu || cur.status !== 0) return;
 
-    const delay = state.cpuFast ? 220 : 700;
+    const delay = state.cpuFast ? 100 : 280;
     state.soloCpuTimer = setTimeout(() => {
       if (state.mode !== 'solo' || !state.soloFullState || state.soloFullState.phase !== 'play') return;
       const idx = state.soloFullState.currentSeat;
@@ -614,11 +611,6 @@
       Audio.playTap();
       state.selectedJokerId = null;
       renderGameScreen();
-    });
-
-    el.btnEndTurn.addEventListener('click', () => {
-      Audio.playTap();
-      dispatchMove({ type: 'end_turn' });
     });
 
     el.btnPass.addEventListener('click', async () => {
@@ -826,6 +818,7 @@
   }
 
   function renderTicker() {
+    if (!el.tickerNew) return;
     const feed = state.feed;
     if (feed.length === 0) {
       el.tickerNew.className = 'ticker-line is-new';
@@ -992,88 +985,74 @@
     const rules = view.rules;
     const isMyTurn = !view.isSpectator && view.phase === 'play' && view.currentSeat === view.mySeatIdx;
 
-    // 1. Topbar chip
+    // Highlight left/right table edges when it is your turn
+    el.screens.game.classList.toggle('is-my-turn', isMyTurn);
+
+    // 1. Minimal Topbar chip
     el.gameRoundChip.textContent = `第${view.roundNum}戦・起点[${Engine.RANK_LABELS[view.centerRank]}]`;
 
-    // 1b. Active custom rules badge bar (compact single-row labels)
-    const chips = [
-      { k: '起点', v: Engine.RANK_LABELS[view.centerRank], on: true },
-      { k: 'パス', v: String(rules.maxPasses), on: rules.maxPasses > 0 },
-      { k: '戦略', v: rules.strategicPass === 1 ? 'ON' : 'OFF', on: rules.strategicPass === 1 },
-      {
-        k: rules.akMode === 2 ? 'トンネル' : 'AK',
-        v: rules.akMode === 0 ? 'なし' : rules.akMode === 1 ? 'リンク' : '有',
-        on: rules.akMode !== 0
-      }
-    ];
-    if (rules.jokerCount > 0) {
-      chips.push({ k: 'JK', v: `${rules.jokerCount}枚`, on: true });
-      chips.push({ k: 'JK勝', v: rules.jokerFinish === 1 ? '可' : '禁', on: rules.jokerFinish === 1 });
-    } else {
-      chips.push({ k: 'JK', v: 'なし', on: false });
-    }
-    el.gameRulePills.innerHTML = chips
-      .map((c) => `<span class="rule-chip${c.on ? ' is-on' : ''}">${c.k}<b>${escapeHtml(c.v)}</b></span>`)
-      .join('');
-
-    // 1c. Live commentary ticker
-    renderTicker();
-
-    // 2. Opponents Bar (relative clockwise seats: +1, +2, +3 from mySeatIdx)
+    // 2. Opponents Bar (White Ribbon Nameplates + Pass Dots below, no face icons, no slow thinking state)
     el.opponentsBar.innerHTML = '';
-    const nowTs = Date.now();
     for (let offset = 1; offset <= 3; offset++) {
       const sIdx = (view.mySeatIdx + offset) % 4;
       const seat = view.seats[sIdx];
       const isTurn = view.phase === 'play' && view.currentSeat === sIdx && seat.status === 0;
-      const div = document.createElement('div');
-      div.className =
+
+      const wrap = document.createElement('div');
+      wrap.className = 'opp-wrap';
+
+      const card = document.createElement('div');
+      card.className =
         'opp-card' +
         (isTurn ? ' is-turn' : '') +
         (seat.status === 1 ? ' is-finished' : '') +
-        (seat.status === 2 ? ' is-busted' : '');
+        (seat.status >= 2 ? ' is-busted' : '');
 
       const badge = seat.isCpu
         ? `<span class="opp-lv-badge">Lv.${seat.cpuLv}</span>`
         : (seat.clientId === view.hostId ? `<span class="opp-lv-badge">👑</span>` : '');
 
-      const statusSummary = seat.status === 0
-        ? `<span class="opp-hand-count"><i class="mini-back"></i>${seat.handCount}枚</span><span class="opp-pass-pips">${passPipsHtml(seat.passesRemaining, view.rules.maxPasses)}</span>`
-        : `<span>${seat.status === 1 ? `🏆 ${seat.rankOrder}位` : seat.status === 4 ? `🚫 ${seat.rankOrder}位` : seat.status === 3 ? `🃏 ${seat.rankOrder}位` : `💥 ${seat.rankOrder}位`}</span><span>${seat.totalPts}pt</span>`;
-
-      const flash = state.flash[sIdx];
-      const flashing = !!flash && nowTs - flash.ts < 1100;
       const lastAct = seat.lastAct || '';
-      let actHtml;
+      let actHtml = '';
       if (seat.status === 4) {
-        actHtml = `<div class="opp-last-act is-bust">🚫反則転落</div>`;
+        actHtml = `<span class="opp-last-act is-bust">🚫反則</span>`;
       } else if (seat.status === 3) {
-        actHtml = `<div class="opp-last-act is-bust">🃏JK転落</div>`;
+        actHtml = `<span class="opp-last-act is-bust">🃏転落</span>`;
       } else if (seat.status === 2) {
-        actHtml = `<div class="opp-last-act is-bust">ドボン…</div>`;
+        actHtml = `<span class="opp-last-act is-bust">ドボン</span>`;
       } else if (seat.status === 1) {
-        actHtml = `<div class="opp-last-act is-win">${seat.rankOrder}位 上がり！</div>`;
-      } else if (isTurn) {
-        actHtml = `<div class="opp-last-act is-thinking">思考中<span class="thinking-dots"><i></i><i></i><i></i></span></div>`;
-      } else if (flashing && flash.kind === 'pass') {
-        actHtml = `<div class="opp-last-act is-pass-flash">パス！</div>`;
-      } else if (flashing) {
-        actHtml = `<div class="opp-last-act is-flash">${escapeHtml(lastAct)}</div>`;
+        actHtml = `<span class="opp-last-act is-win">${seat.rankOrder}位</span>`;
       } else if (/^パス/.test(lastAct)) {
-        actHtml = `<div class="opp-last-act is-pass">パス</div>`;
+        actHtml = `<span class="opp-last-act is-pass">パス!</span>`;
       } else {
-        actHtml = `<div class="opp-last-act${lastAct ? '' : ' is-idle'}">${escapeHtml(lastAct || '—')}</div>`;
+        actHtml = `<span class="opp-last-act${lastAct ? '' : ' is-idle'}">${escapeHtml(lastAct || '—')}</span>`;
       }
 
-      div.innerHTML = `
+      const statsHtml = seat.status === 0
+        ? `<span class="opp-hand-count"><i class="mini-back"></i>${seat.handCount}枚</span>${actHtml}`
+        : `<span>${seat.rankOrder}位 (${seat.totalPts}pt)</span>${actHtml}`;
+
+      card.innerHTML = `
         <div class="opp-top-line">
           <span class="opp-name">${escapeHtml(seat.name)}</span>
           ${badge}
         </div>
-        <div class="opp-stats-line">${statusSummary}</div>
-        ${actHtml}
+        <div class="opp-stats-line">${statsHtml}</div>
       `;
-      el.opponentsBar.appendChild(div);
+
+      const passRow = document.createElement('div');
+      passRow.className = 'opp-pass-row';
+      if (seat.status === 0 && rules.maxPasses > 0) {
+        let pips = '';
+        for (let i = 0; i < rules.maxPasses; i++) {
+          pips += `<i class="pip${i < seat.passesRemaining ? ' is-on' : ''}"></i>`;
+        }
+        passRow.innerHTML = pips;
+      }
+
+      wrap.appendChild(card);
+      wrap.appendChild(passRow);
+      el.opponentsBar.appendChild(wrap);
     }
 
     // 3. Determine Active Joker Target Moves (when player tapped a Joker in hand)
@@ -1150,14 +1129,10 @@
     el.turnPrompt.textContent = guide;
 
     el.btnCancelJoker.classList.toggle('is-hidden', !(isMyTurn && state.selectedJokerId));
-    const canEndTurn = isMyTurn && view.legalMoves.some((m) => m.type === 'end_turn');
-    el.btnEndTurn.classList.toggle('is-hidden', !canEndTurn);
-
-    el.btnPass.classList.toggle('is-hidden', canEndTurn);
     el.btnPass.disabled = !passMove;
     el.btnPass.classList.toggle('is-urgent', !!(passMove && noPlayable));
     el.btnPass.classList.toggle('is-dobon-warn', !!(passMove && passMove.willBust && !noPlayable));
-    el.btnPass.textContent = passMove && passMove.willBust ? 'パス(脱落)' : 'パス';
+    el.btnPass.textContent = passMove && passMove.willBust ? '脱落パス' : 'パス';
 
     // 6. Render My Overlapping Hand
     renderHand(view, isMyTurn, setPartnerCardsMap);
@@ -1177,29 +1152,17 @@
       });
     }
 
-    // Row 0: Corner + 13 Rank Column Headers (A..K)
-    const corner = document.createElement('div');
-    corner.className = 'board-corner';
-    corner.textContent = view.rules.akMode === 1 ? '⇄' : view.rules.akMode === 2 ? '⇥' : '◆';
-    frag.appendChild(corner);
-
-    for (let r = 1; r <= 13; r++) {
-      const colHead = document.createElement('div');
-      colHead.className = 'board-col-head' + (r === view.centerRank ? ' is-origin' : '');
-      colHead.textContent = Engine.RANK_LABELS[r];
-      frag.appendChild(colHead);
-    }
-
-    // Rows 1..4: Each Suit (S, H, D, C) x 13 Slots
+    // Rows 1..4: [Left Suit Mark] + 13 Slots + [Right Suit Mark] (no A..K header row!)
     Engine.SUITS.forEach((suit) => {
-      const sHead = document.createElement('div');
-      sHead.className = `board-suit-head suit-${suit.toLowerCase()}`;
       const tDir = view.tunnelDir[suit] || 0;
       const lockBadge = view.rules.akMode === 2 && tDir !== 0
         ? `<span class="suit-tunnel-lock" title="トンネル通過済み">${tDir === -1 ? '◂' : '▸'}</span>`
         : '';
-      sHead.innerHTML = `<span>${Engine.SUIT_SYMBOLS[suit]}</span>${lockBadge}`;
-      frag.appendChild(sHead);
+
+      const sHeadLeft = document.createElement('div');
+      sHeadLeft.className = `board-suit-head suit-${suit.toLowerCase()}`;
+      sHeadLeft.innerHTML = `<span>${Engine.SUIT_SYMBOLS[suit]}</span>${lockBadge}`;
+      frag.appendChild(sHeadLeft);
 
       for (let r = 1; r <= 13; r++) {
         const key = `${suit}${r}`;
@@ -1214,7 +1177,6 @@
         let cls = `board-slot suit-${suit.toLowerCase()}`;
         if (isOriginCol) cls += ' is-origin-col';
         if (cellVal === '1') cls += ' has-real';
-        else if (cellVal === 'JK1' || cellVal === 'JK2') cls += ' has-joker';
         else if (isOpenSlot) cls += ' is-playable-slot';
 
         if (jkTargetMove) cls += ' is-joker-target';
@@ -1230,19 +1192,14 @@
 
         if (cellVal === '1') {
           slot.innerHTML = `
-            <span class="slot-rank">${Engine.RANK_LABELS[r]}</span>
-            <span class="slot-suit">${Engine.SUIT_SYMBOLS[suit]}</span>
-          `;
-        } else if (cellVal === 'JK1' || cellVal === 'JK2') {
-          slot.innerHTML = `
-            <span class="slot-rank">JK★</span>
-            <span class="slot-suit">${Engine.RANK_LABELS[r]}</span>
+            <span class="slot-tl-mini"><span>${Engine.RANK_LABELS[r]}</span><span>${Engine.SUIT_SYMBOLS[suit]}</span></span>
+            <span class="slot-big-rank">${Engine.RANK_LABELS[r]}</span>
           `;
         } else {
           slot.innerHTML = `<span class="slot-ghost">${Engine.RANK_LABELS[r]}</span>`;
         }
 
-        // Tap a glowing board slot directly: place the Joker (purple) or play the matching card (gold)
+        // Tap a glowing board slot directly: place Joker (purple) or play matching card (bright glow)
         if (isMyTurn && (jkTargetMove || jkPartnerMove)) {
           slot.addEventListener('click', () => {
             dispatchMove(jkTargetMove || jkPartnerMove);
@@ -1255,6 +1212,11 @@
 
         frag.appendChild(slot);
       }
+
+      const sHeadRight = document.createElement('div');
+      sHeadRight.className = `board-suit-head suit-${suit.toLowerCase()}`;
+      sHeadRight.innerHTML = `<span>${Engine.SUIT_SYMBOLS[suit]}</span>`;
+      frag.appendChild(sHeadRight);
     });
 
     state.renderedBoard = nextBoardSnapshot;
@@ -1380,25 +1342,40 @@
     const n = cards.length;
     if (n === 0) return;
 
-    cards[0].style.marginLeft = '0px';
-    if (n === 1) return;
-
     const containerWidth = el.handContainer.clientWidth || 360;
-    const cardWidth = cards[0].offsetWidth || 58;
+    const cardWidth = cards[0].offsetWidth || 68;
     const maxGap = 4;
 
-    if (n * cardWidth + (n - 1) * maxGap <= containerWidth - 4) {
-      for (let i = 1; i < n; i++) {
-        cards[i].style.marginLeft = `${maxGap}px`;
-      }
+    if (n === 1) {
+      cards[0].style.marginLeft = '0px';
+      cards[0].style.setProperty('--arch-rot', '0deg');
+      cards[0].style.setProperty('--arch-y', '0px');
       return;
     }
 
-    // Negative margin-left so ALL N cards fit inside containerWidth with zero horizontal overflow!
-    const step = Math.floor((containerWidth - cardWidth - 4) / (n - 1));
-    const negMargin = step - cardWidth;
-    for (let i = 1; i < n; i++) {
-      cards[i].style.marginLeft = `${negMargin}px`;
+    cards[0].style.marginLeft = '0px';
+    if (n * cardWidth + (n - 1) * maxGap <= containerWidth - 6) {
+      for (let i = 1; i < n; i++) {
+        cards[i].style.marginLeft = `${maxGap}px`;
+      }
+    } else {
+      // Negative margin-left so ALL N cards fit inside containerWidth with zero horizontal overflow!
+      const step = Math.floor((containerWidth - cardWidth - 6) / (n - 1));
+      const negMargin = step - cardWidth;
+      for (let i = 1; i < n; i++) {
+        cards[i].style.marginLeft = `${negMargin}px`;
+      }
+    }
+
+    // Gentle fan arch (rotation + slight vertical curve toward edges)
+    const mid = (n - 1) / 2;
+    const maxAngle = Math.min(7.5, Math.max(2, n * 0.55));
+    for (let i = 0; i < n; i++) {
+      const norm = mid > 0 ? (i - mid) / mid : 0; // -1 .. +1
+      const rot = +(norm * maxAngle).toFixed(2);
+      const dropY = +(norm * norm * 8.5).toFixed(1);
+      cards[i].style.setProperty('--arch-rot', `${rot}deg`);
+      cards[i].style.setProperty('--arch-y', `${dropY}px`);
     }
   }
 

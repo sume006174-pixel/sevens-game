@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308291d'/%3E%3Crect x='15' y='8' width='34' height='48' rx='5' fill='%23fff' stroke='%23d4af37' stroke-width='2.5'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='24' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='32' y='51' text-anchor='middle' font-size='11' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E">
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%2308291d'/%3E%3Crect x='42' y='24' width='96' height='132' rx='14' fill='%23fff' stroke='%23d4af37' stroke-width='6'/%3E%3Ctext x='90' y='104' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='64' fill='%2308291d'%3E7%3C/text%3E%3Ctext x='90' y='140' text-anchor='middle' font-size='28' fill='%23d4af37'%3E%E2%99%A0%E2%99%A5%3C/text%3E%3C/svg%3E" id="apple-touch-icon-link">
-  <link rel="stylesheet" href="./styles.css?v=8">
+  <link rel="stylesheet" href="./styles.css?v=9">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -206,65 +206,54 @@
 
     <!-- ==================== 3. GAME SCREEN ==================== -->
     <section id="screen-game" class="screen" aria-label="対局画面">
-      <!-- Compact Header -->
+      <!-- Subtle gold card-back fan decorations at upper corners -->
+      <div class="bg-fan-decor is-left" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="bg-fan-decor is-right" aria-hidden="true"><span></span><span></span><span></span></div>
+
+      <!-- Minimal Top Info Strip -->
       <header class="game-topbar">
-        <div class="topbar-left">
-          <button type="button" id="btn-game-leave" class="icon-pill is-compact">退出</button>
-          <span id="game-round-chip" class="round-chip">第1戦・起点[7]</span>
-        </div>
-        <div class="topbar-right">
-          <button type="button" id="btn-cpu-speed" class="icon-pill is-compact" title="CPU速度切替">速度:普通</button>
-          <button type="button" class="icon-pill is-compact js-btn-mute" aria-label="効果音切替">
-            <span class="js-mute-icon sound-svg-wrap" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="icon-pill is-compact js-btn-rules" aria-label="ルール">?</button>
-        </div>
+        <span id="game-round-chip" class="round-chip">第1戦・起点[7]</span>
+        <span id="game-conn-pill" class="conn-status-pill is-mini">🟢 接続中 · 1人</span>
       </header>
 
-      <!-- 3 Opponents Row -->
+      <!-- 3 Opponents Row (White Ribbon Nameplates + Pass Dots) -->
       <div id="opponents-bar" class="opponents-bar" aria-label="対戦相手情報"></div>
 
-      <!-- Felt Table Frame: rule badges + live ticker + 4 Suits x 13 Ranks board -->
+      <!-- Center 4x13 Board (Clean Mint Slots + Large White Cards) -->
       <div class="board-stage">
-        <div id="rule-bar" class="rule-bar" aria-label="適用中のルール">
-          <span id="game-conn-pill" class="conn-status-pill is-mini">🟢 接続中（ホスト） · 1人</span>
-          <span id="game-rule-pills" class="rule-chips-wrap"></span>
-        </div>
-
-        <div class="live-ticker" aria-live="polite">
-          <span class="ticker-live">LIVE</span>
-          <div class="ticker-lines">
-            <div id="ticker-new" class="ticker-line is-new">対局スタート待ち...</div>
-            <div id="ticker-old" class="ticker-line is-old"></div>
-          </div>
-        </div>
-
         <div id="board-grid" class="board-grid" role="grid" aria-label="盤面 4スート13列"></div>
       </div>
 
-      <!-- My status & action buttons -->
-      <div class="action-bar">
-        <div class="my-meta-box">
-          <div class="my-name-line">
-            <span id="my-seat-name" class="my-seat-name">あなた</span>
-            <span id="my-pts-badge" class="my-pts-badge">0pt</span>
-          </div>
-          <div id="my-pass-dots" class="my-pass-info">パス残: 3</div>
+      <!-- Compact My Info + One-line Guide above Hand -->
+      <div class="my-status-strip">
+        <div class="my-meta-pill">
+          <span id="my-seat-name" class="my-seat-name">あなた</span>
+          <span id="my-pts-badge" class="my-pts-badge">0pt</span>
+          <span id="my-pass-dots" class="my-pass-info"></span>
         </div>
-
-        <div class="action-buttons">
-          <button type="button" id="btn-cancel-joker" class="btn-action is-cancel is-hidden">取消</button>
-          <button type="button" id="btn-end-turn" class="btn-action is-gold is-hidden">ターン終了</button>
-          <button type="button" id="btn-pass" class="btn-action is-pass" disabled>パス</button>
-        </div>
+        <div id="smart-guide" class="smart-guide" aria-live="polite">待機中...</div>
       </div>
 
-      <!-- Smart one-line guide right above the hand -->
-      <div id="smart-guide" class="smart-guide" aria-live="polite">待機中...</div>
-
-      <!-- Overlapping Hand Area ( strictly no horizontal scroll ) -->
+      <!-- Arching Fan Hand Area (Large White Cards, Zero Horizontal Scroll) -->
       <div class="hand-dock" aria-label="自分の手札">
         <div id="hand-container" class="hand-container"></div>
+      </div>
+
+      <!-- Bottom Left & Right Corner Round Controls -->
+      <div class="bottom-corner-controls">
+        <div class="corner-group">
+          <button type="button" id="btn-game-leave" class="round-fab is-subtle" title="退出" aria-label="退出">✕</button>
+          <button type="button" class="round-fab is-subtle js-btn-rules" title="ルール" aria-label="ルール">?</button>
+          <button type="button" class="round-fab is-subtle js-btn-mute" title="音量" aria-label="効果音切替">
+            <span class="js-mute-icon sound-svg-wrap" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="corner-group">
+          <button type="button" id="btn-cancel-joker" class="round-fab is-cancel is-hidden" aria-label="ジョーカー選択取消">戻す</button>
+          <button type="button" id="btn-pass" class="round-fab is-pass" disabled>パス</button>
+          <button type="button" id="btn-cpu-speed" class="round-fab is-speed" title="CPU速度切替" aria-label="CPU速度切替">▶</button>
+        </div>
       </div>
     </section>
 
@@ -358,9 +347,9 @@
     <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   </div>
 
-  <script defer src="./audio.js?v=8"></script>
-  <script defer src="./engine.js?v=8"></script>
-  <script defer src="./net.js?v=8"></script>
-  <script defer src="./app.js?v=8"></script>
+  <script defer src="./audio.js?v=9"></script>
+  <script defer src="./engine.js?v=9"></script>
+  <script defer src="./net.js?v=9"></script>
+  <script defer src="./app.js?v=9"></script>
 </body>
 </html>

@@ -25,7 +25,24 @@
   const ACTIVE_HOST_WINDOW_MS = 60000;
   const HOST_PING_INTERVAL_MS = 20000;
   const HOST_TIMEOUT_MS = 80000; // >= 75s generous tolerance
-  const ONLINE_CPU_MIN_DELAY_MS = 950;
+
+  function encodeDeltaMove(move) {
+    if (!move) return null;
+    if (move.type === 'card') return { c: move.card };
+    if (move.type === 'pass') return { p: 1 };
+    if (move.type === 'joker_skip') return { j: [move.suit, move.skipRank, move.cardRank] };
+    return null;
+  }
+
+  function decodeDeltaMove(pkt) {
+    if (!pkt) return null;
+    if (pkt.c) return { type: 'card', card: pkt.c };
+    if (pkt.p) return { type: 'pass' };
+    if (Array.isArray(pkt.j) && pkt.j.length === 3) {
+      return { type: 'joker_skip', suit: pkt.j[0], skipRank: pkt.j[1], cardRank: pkt.j[2] };
+    }
+    return null;
+  }
 
   function isPriorityHost(hcA, idA, hcB, idB) {
     const tA = hcA || Number.MAX_SAFE_INTEGER;
@@ -525,9 +542,9 @@
         return;
       }
 
-      // Deduplicate action commands across SSE reconnections (`since=60s` replay)
+      // Deduplicate replayed ntfy envelope IDs for action commands (JOIN, LEAVE, mv, oc, P)
       const isActionCmd =
-        pkt.t === 'JOIN' || pkt.t === 'LEAVE' || pkt.t === 'mv' || pkt.t === 'oc';
+        pkt.t === 'JOIN' || pkt.t === 'LEAVE' || pkt.t === 'mv' || pkt.t === 'oc' || pkt.t === 'P';
       if (isActionCmd && envId) {
         if (this.processedActionIds.has(envId)) return;
         // Ignore stale replayed action commands older than 25s
@@ -690,10 +707,11 @@
           const ok = window.SevensEngine.applyMove(this.fullState, seatIdx, pkt.m);
           if (ok) {
             this._emitSanitizedView();
-            this._broadcastStateNow();
+            // Lightweight delta broadcast instead of full state!
+            this._broadcastDeltaNow(seatIdx, pkt.m);
             this._scheduleCpuIfNeeded();
           } else {
-            // Client was slightly out of sync -> push authoritative state back
+            // Client was out of sync -> push authoritative full state back
             this._broadcastStateNow();
           }
         }
@@ -740,6 +758,33 @@
 
     _handleAsGuest(pkt, timeMs) {
       const pktAge = Math.max(0, Date.now() - timeMs);
+
+      // Ultra-lightweight delta move event from Host (`{v:2, t:'P', g, q, s, c|p|j}`)
+      if (pkt.t === 'P') {
+        if (!this.fullState || pkt.g !== this.fullState.gameId) return;
+        this.lastHostSeenAt = Date.now();
+        const targetSeq = pkt.q || 0;
+        if (targetSeq <= this.fullState.seq) {
+          // Already applied optimistically or duplicate packet
+          return;
+        }
+        if (targetSeq === this.fullState.seq + 1 && this.fullState.currentSeat === pkt.s) {
+          const moveObj = decodeDeltaMove(pkt);
+          if (moveObj && window.SevensEngine.applyMove(this.fullState, pkt.s, moveObj)) {
+            this._emitSanitizedView();
+            return;
+          }
+        }
+        // Out of sequence (missed a packet) -> request full sync via JOIN
+        this._enqueuePost({
+          v: 2,
+          t: 'JOIN',
+          g: this.fullState.gameId,
+          c: this.clientId,
+          n: this.nickname
+        });
+        return;
+      }
 
       if (pkt.t === 'st') {
         // Accept state if from our current game, or from a canonical earlier host, or if we don't have fullState yet
@@ -930,11 +975,20 @@
         if (myIdx === -1) return;
         const ok = window.SevensEngine.applyMove(this.fullState, myIdx, moveObj);
         if (ok) {
+          // 0ms immediate local render + fire-and-forget delta POST
           this._emitSanitizedView();
-          this._broadcastStateNow();
+          this._broadcastDeltaNow(myIdx, moveObj);
           this._scheduleCpuIfNeeded();
         }
       } else {
+        const myIdx = this.fullState.seats.findIndex((s) => !s.isCpu && s.clientId === this.clientId);
+        // Optimistic 0ms UI update on guest device before network round-trip
+        if (myIdx !== -1 && this.fullState.currentSeat === myIdx) {
+          const ok = window.SevensEngine.applyMove(this.fullState, myIdx, moveObj);
+          if (ok) {
+            this._emitSanitizedView();
+          }
+        }
         this._enqueuePost({
           v: 2,
           t: 'mv',
@@ -973,9 +1027,9 @@
       const curSeat = this.fullState.seats[curIdx];
       if (!curSeat || !curSeat.isCpu || curSeat.status !== 0) return;
 
-      // Enforce safe spacing (>= 950ms) in online multiplayer so rapid CPU chains never hit ntfy 429
-      const delay = Math.max(ONLINE_CPU_MIN_DELAY_MS, this.getCpuDelayMs());
-      this._cpuTimer = setTimeout(async () => {
+      // Fast non-blocking CPU turn (280ms normal / 100ms fast) — never waits for POST completion!
+      const delay = this.getCpuDelayMs();
+      this._cpuTimer = setTimeout(() => {
         if (!this.active || !this.isHost || !this.fullState || this.fullState.phase !== 'play') return;
         const idx = this.fullState.currentSeat;
         const seat = this.fullState.seats[idx];
@@ -985,10 +1039,30 @@
         if (move) {
           window.SevensEngine.applyMove(this.fullState, idx, move);
           this._emitSanitizedView();
-          await this._broadcastStateNow();
+          // Non-blocking delta broadcast: immediately schedule next CPU turn without awaiting fetch!
+          this._broadcastDeltaNow(idx, move);
           this._scheduleCpuIfNeeded();
         }
       }, delay);
+    }
+
+    _broadcastDeltaNow(seatIdx, moveObj) {
+      if (!this.fullState) return;
+      const encoded = encodeDeltaMove(moveObj);
+      if (!encoded) {
+        this._broadcastStateNow();
+        return;
+      }
+      const pkt = {
+        v: 2,
+        t: 'P',
+        g: this.fullState.gameId,
+        q: this.fullState.seq,
+        s: seatIdx,
+        ...encoded
+      };
+      this.lastHostSentAt = Date.now();
+      this._enqueuePost(pkt);
     }
 
     _stopCpuTimer() {
